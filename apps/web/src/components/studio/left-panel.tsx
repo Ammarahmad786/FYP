@@ -440,7 +440,7 @@ function TranslatePanel() {
           <Badge className="h-5 px-1.5 text-[10px]">Pro</Badge>
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Translates every line, speaks it in the new language with a voice per speaker, re-syncs each speaker&apos;s lips, and makes a new project
+          Translates every line, speaks it in the new language in each speaker&apos;s own voice, re-syncs each speaker&apos;s lips, and makes a new project
           with captions and clips in that language.
         </p>
       </div>
@@ -454,6 +454,7 @@ function TranslatePanel() {
             {DUB_LANGUAGES.filter((l) => l.code !== project.language).map((l) => (
               <SelectItem key={l.code} value={l.code}>
                 {l.name} <span className="text-muted-foreground">· {l.native}</span>
+                {l.voice?.approximate && <span className="text-muted-foreground"> · accented voice</span>}
               </SelectItem>
             ))}
           </SelectContent>
@@ -481,8 +482,8 @@ function TranslatePanel() {
         </div>
       )}
       <p className="text-[10px] leading-relaxed text-muted-foreground/80">
-        Runs on open-source models on your own server: NLLB-200 (translation), MMS-TTS (voice) and Wav2Lip (lip sync). Their licences allow
-        non-commercial use only.
+        Runs on open-source models on your own server: Whisper (transcription), NLLB-200 (translation), Piper and MMS-TTS (speech),
+        OpenVoice (each speaker&apos;s own voice) and Wav2Lip (lip sync). NLLB, MMS and Wav2Lip allow non-commercial use only.
       </p>
     </div>
   );

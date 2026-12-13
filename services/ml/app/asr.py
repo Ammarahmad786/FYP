@@ -68,13 +68,18 @@ def transcribe(
     with _model_lock:
         model = _load_model(name)
 
+    if language is None:
+        # Detect first (segments are lazy, so this only runs language ID): the English filler
+        # prompt below would nudge non-English speech toward English.
+        _, detected = model.transcribe(path, vad_filter=True)
+        language = detected.language
     segments, info = model.transcribe(
         path,
         language=language,
         word_timestamps=True,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
-        initial_prompt=FILLER_PROMPT if keep_fillers else None,
+        initial_prompt=FILLER_PROMPT if keep_fillers and language == "en" else None,
         condition_on_previous_text=False,
     )
 

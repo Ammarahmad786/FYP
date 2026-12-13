@@ -9,6 +9,15 @@ export interface VoiceModel {
   model: string;
   /** Distinct speakers the model has; 1 = one voice, told apart per speaker by pitch. */
   speakers: number;
+  /**
+   * Languages with no voice of their own are read by a related language's Piper voice, pronounced
+   * with this language's espeak-ng rules (and re-voiced as the original speaker afterwards).
+   */
+  espeak?: string;
+  /** Write the text in Latin letters first (scripts espeak-ng can't read for this language). */
+  romanize?: boolean;
+  /** True when the voice is borrowed from a related language: understandable, with an accent. */
+  approximate?: boolean;
 }
 
 export interface Language {
@@ -330,7 +339,7 @@ export const LANGUAGES: Language[] = [
     nllb: "hrv_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "sr_RS-serbski_institut-medium", speakers: 2, espeak: "hr", approximate: true },
   },
   {
     code: "bg",
@@ -357,7 +366,7 @@ export const LANGUAGES: Language[] = [
     nllb: "mri_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "es_ES-sharvard-medium", speakers: 2, espeak: "mi", approximate: true },
   },
   {
     code: "ml",
@@ -482,7 +491,7 @@ export const LANGUAGES: Language[] = [
     nllb: "mkd_Cyrl",
     script: "Cyrl",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "bg_BG-dimitar-medium", speakers: 1, espeak: "mk", approximate: true },
   },
   {
     code: "eu",
@@ -536,7 +545,7 @@ export const LANGUAGES: Language[] = [
     nllb: "bos_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "sr_RS-serbski_institut-medium", speakers: 2, espeak: "bs", approximate: true },
   },
   {
     code: "kk",
@@ -572,7 +581,7 @@ export const LANGUAGES: Language[] = [
     nllb: "glg_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "es_ES-sharvard-medium", speakers: 2, espeak: "es", approximate: true },
   },
   {
     code: "mr",
@@ -653,7 +662,7 @@ export const LANGUAGES: Language[] = [
     nllb: "oci_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "ca_ES-upc_ona-medium", speakers: 1, espeak: "ca", approximate: true },
   },
   {
     code: "ka",
@@ -671,7 +680,7 @@ export const LANGUAGES: Language[] = [
     nllb: "bel_Cyrl",
     script: "Cyrl",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "ru_RU-denis-medium", speakers: 1, espeak: "be", approximate: true },
   },
   {
     code: "tg",
@@ -689,7 +698,7 @@ export const LANGUAGES: Language[] = [
     nllb: "snd_Arab",
     script: "Arab",
     rtl: true,
-    voice: null,
+    voice: { engine: "piper", model: "ur_PK-aegis_female-medium", speakers: 1, espeak: "sd", approximate: true },
   },
   {
     code: "gu",
@@ -716,7 +725,7 @@ export const LANGUAGES: Language[] = [
     nllb: "ydd_Hebr",
     script: "Hebr",
     rtl: true,
-    voice: null,
+    voice: { engine: "piper", model: "de_DE-mls-medium", speakers: 236, espeak: "de", romanize: true, approximate: true },
   },
   {
     code: "lo",
@@ -761,7 +770,7 @@ export const LANGUAGES: Language[] = [
     nllb: "pbt_Arab",
     script: "Arab",
     rtl: true,
-    voice: null,
+    voice: { engine: "piper", model: "ur_PK-aegis_female-medium", speakers: 1, espeak: "fa", approximate: true },
   },
   {
     code: "tk",
@@ -792,7 +801,7 @@ export const LANGUAGES: Language[] = [
     nllb: "mlt_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "it_IT-serena-high", speakers: 1, espeak: "mt", approximate: true },
   },
   {
     code: "sa",
@@ -801,7 +810,7 @@ export const LANGUAGES: Language[] = [
     nllb: "san_Deva",
     script: "Deva",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "hi_IN-pratham-medium", speakers: 1, espeak: "hi", approximate: true },
   },
   {
     code: "lb",
@@ -873,7 +882,7 @@ export const LANGUAGES: Language[] = [
     nllb: "lin_Latn",
     script: "Latn",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "sw_CD-lanfrica-medium", speakers: 1, espeak: "sw", approximate: true },
   },
   {
     code: "ha",
@@ -918,7 +927,7 @@ export const LANGUAGES: Language[] = [
     nllb: "yue_Hant",
     script: "Hant",
     rtl: false,
-    voice: null,
+    voice: { engine: "piper", model: "zh_CN-huayan-medium", speakers: 1, espeak: "yue", approximate: true },
   },
 ];
 

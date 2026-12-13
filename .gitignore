@@ -9,3 +9,4 @@ __pycache__
 .DS_Store
 .omc
 .claude/settings.local.json
+services/ml/g2pW

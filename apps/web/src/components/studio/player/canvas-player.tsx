@@ -13,6 +13,7 @@ import { ASPECT_RATIOS, type Speaker, type Word } from "@creatorsync/core/types"
 import { CAPTION_REFERENCE_PX, CaptionLayer } from "@creatorsync/core/captions/renderer";
 import { cn } from "@/lib/utils";
 import { PanelView, SceneView } from "./scene";
+import { loadScriptFont } from "@/lib/script-fonts";
 
 const STAGE_PADDING = 24;
 
@@ -163,14 +164,8 @@ export function CanvasPlayer() {
  */
 function useScriptFont(family: string, fonts: { id: string }[]) {
   useEffect(() => {
-    if (!family.startsWith("Noto ") || fonts.some((f) => f.id === family)) return;
-    const id = `script-font-${family.replace(/\s+/g, "-")}`;
-    if (document.getElementById(id)) return;
-    const link = document.createElement("link");
-    link.id = id;
-    link.rel = "stylesheet";
-    link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@400;700&display=swap`;
-    document.head.appendChild(link);
+    if (fonts.some((f) => f.id === family)) return;
+    loadScriptFont(family);
   }, [family, fonts]);
 }
 

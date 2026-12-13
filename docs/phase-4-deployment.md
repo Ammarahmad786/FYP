@@ -291,3 +291,25 @@ All variables are in `.env.example`. These are new in Phase 4:
   only a Stripe Checkout `payment` mode and a webhook branch are missing.
 - **Local Node version.** Node 20 locally prints an AWS SDK warning (it will need Node ≥ 22 from 2027). The
   images already use Node 24.
+
+## Dubbing model weights
+
+The ML service reads these from `.data/models` (mounted read-only at `/weights`). Without them it falls back as noted.
+
+| Path | What | Size | Without it |
+|---|---|---|---|
+| `wav2lip_gan.pth` | Wav2Lip GAN lip sync (research use only) | 436 MB | Dubs keep the original mouth movement |
+| `openvoice_v2/{config.json,checkpoint.pth}` | OpenVoice V2 tone-colour converter (MIT), from `myshell-ai/OpenVoiceV2/converter` | 131 MB | Dubs use stock voices |
+| `nllb-200-1.3B-ct2-int8/` | NLLB-200 1.3B as CTranslate2 int8 (CC-BY-NC) | 1.4 GB | Falls back to NLLB-600M (downloaded on first use) |
+
+Create the NLLB folder with:
+
+```bash
+services/ml/.venv/bin/ct2-transformers-converter --model facebook/nllb-200-distilled-1.3B --quantization int8 \
+  --output_dir .data/models/nllb-200-1.3B-ct2-int8 \
+  --copy_files tokenizer.json sentencepiece.bpe.model special_tokens_map.json tokenizer_config.json
+```
+
+Piper voices and Whisper models download into the `models` volume the first time a language is used.
+Languages with no voice of their own (Croatian, Macedonian, Cantonese, …) are read by a related
+language's Piper voice with their own espeak-ng pronunciation rules, then re-voiced as the speaker.

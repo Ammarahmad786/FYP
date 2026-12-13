@@ -1,6 +1,7 @@
 // Dubbing a project into another language, as two steps on the dubbed copy:
-//   dub_audio  translate each transcript line (NLLB), speak it (MMS-TTS), fit it to the original
-//              timing, mix one voice track, and write the translated transcript.
+//   dub_audio  translate each transcript line (NLLB), speak it (Piper or MMS-TTS) in the original
+//              speaker's voice (OpenVoice), fit it to the original timing, mix one voice track, and
+//              write the translated transcript.
 //   lip_sync   regenerate the active speaker's mouth to match the new track (Wav2Lip), then mux.
 // The copy's source video doesn't exist until lip_sync uploads it; the rest of the chain is the
 // normal ingest (probe, proxy, faces, clips), so the editor treats the dub like any other project.
@@ -62,12 +63,22 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
   const { texts } = await callMl<{ texts: string[] }>("/v1/translate", { texts: lines.map((l) => l.text), source: from.nllb, target: to.nllb }, (p) => progress(p * 0.3));
   progress(0.3);
 
+  // Each person's own speech in the original, so the ML service can give the dub their voice.
+  const originalAudio = await getDerived(sourceMedia.id, "AUDIO_EXTRACT");
+  const reference = originalAudio
+    ? {
+        audio_url: await storage().signGet(originalAudio.storageKey, { expiresSec: 6 * 3600, internal: true }),
+        speakers: speakerLabels.map((label) => lines.filter((l) => (l.speaker ?? "SPEAKER_00") === label).map((l) => [l.startMs, l.endMs])),
+      }
+    : null;
+  if (!reference) log("no original audio extract; using stock voices");
+
   // Speech per line, synthesised in batches (responses carry base64 WAV).
   const wavFiles: string[] = [];
   const speechMs: number[] = [];
   for (let i = 0; i < texts.length; i += SPEAK_BATCH) {
     const batch = texts.slice(i, i + SPEAK_BATCH).map((text, j) => ({ text, voice: speakerLabels.indexOf(lines[i + j].speaker ?? "SPEAKER_00") }));
-    const { items } = await callMl<{ items: { audio: string; duration_ms: number }[] }>("/v1/speak", { voice: to.voice, items: batch });
+    const { items } = await callMl<{ items: { audio: string; duration_ms: number }[] }>("/v1/speak", { voice: to.voice, items: batch, reference });
     for (const [j, item] of items.entries()) {
       const file = path.join(scratch, `line-${i + j}.wav`);
       await fs.writeFile(file, Buffer.from(item.audio, "base64"));
@@ -85,12 +96,10 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
   const track = new Float32Array(Math.ceil((totalMs / 1000) * SAMPLE_RATE));
   for (const [i, placement] of placements.entries()) {
     if (!speechMs[i]) continue;
-    let file = wavFiles[i];
-    if (placement.tempo !== 1) {
-      const fast = path.join(scratch, `line-${i}-fast.wav`);
-      await ffmpeg(["-i", file, "-filter:a", `atempo=${placement.tempo}`, "-ar", String(SAMPLE_RATE), "-ac", "1", fast]);
-      file = fast;
-    }
+    // Always through ffmpeg: voices come at their own rate (Piper 22.05 kHz, MMS 16 kHz) and the
+    // track is SAMPLE_RATE; long lines are also sped up here.
+    const file = path.join(scratch, `line-${i}-track.wav`);
+    await ffmpeg(["-i", wavFiles[i], ...(placement.tempo !== 1 ? ["-filter:a", `atempo=${placement.tempo}`] : []), "-ar", String(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", file]);
     const samples = readPcm16(await fs.readFile(file));
     track.set(samples.subarray(0, Math.max(0, track.length - msToSample(placement.startMs))), msToSample(placement.startMs));
   }

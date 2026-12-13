@@ -5,7 +5,14 @@ import { CAPTION_PRESETS } from "../captions/presets";
 describe("languages", () => {
   it("covers Whisper's languages, with a voice and an NLLB code for each dub target", () => {
     expect(ALL_LANGUAGES.length).toBeGreaterThan(90);
-    expect(DUB_LANGUAGES.length).toBeGreaterThan(80);
+    expect(DUB_LANGUAGES.length).toBe(ALL_LANGUAGES.length);
+    for (const l of ALL_LANGUAGES.filter((x) => x.voice?.approximate)) {
+      expect(l.voice?.engine, l.code).toBe("piper");
+      expect(l.voice?.espeak, l.code).toMatch(/^[a-z]{2,3}(-[a-z0-9]+)?$/);
+    }
+    expect(ALL_LANGUAGES.filter((x) => x.voice?.approximate).map((x) => x.code).sort()).toEqual(
+      ["be", "bs", "gl", "hr", "ln", "mi", "mk", "mt", "oc", "ps", "sa", "sd", "yi", "yue"],
+    );
     for (const l of DUB_LANGUAGES) {
       expect(l.nllb).toMatch(/^[a-z]{3}_[A-Z][a-z]{3}$/);
       expect(l.voice!.model).toMatch(/^(facebook\/mms-tts-[a-z0-9_-]+|[a-z]{2,3}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high))$/);

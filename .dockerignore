@@ -10,6 +10,7 @@
 .omc
 .claude
 services/ml/.venv
+services/ml/g2pW
 **/__pycache__
 packages/db/src/generated
 docs

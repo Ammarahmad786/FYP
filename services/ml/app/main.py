@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import asr, dub, faces, lipsync
+from . import asr, dub, faces, lipsync, voiceclone
 from .download import download
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -56,11 +56,21 @@ class VoiceModel(BaseModel):
     engine: Literal["piper", "mms"]
     model: str = Field(max_length=120)
     speakers: int = Field(default=1, ge=1, le=2000)
+    espeak: str | None = Field(default=None, max_length=12)
+    romanize: bool = False
+
+
+class VoiceReference(BaseModel):
+    """The original audio and, per voice index, the [start_ms, end_ms] ranges where that person speaks."""
+
+    audio_url: str
+    speakers: list[list[tuple[int, int]]] = Field(max_length=17)
 
 
 class SpeakRequest(BaseModel):
     voice: VoiceModel
     items: list[SpeakItem] = Field(max_length=64)
+    reference: VoiceReference | None = None
 
 
 class LipTarget(BaseModel):
@@ -79,7 +89,7 @@ class LipSyncRequest(BaseModel):
 
 @app.get("/healthz")
 def healthz() -> dict[str, Any]:
-    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lipsync.available(), "tts": ["piper", "mms"]}
+    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lipsync.available(), "voice_clone": voiceclone.available(), "tts": ["piper", "mms"]}
 
 
 @app.post("/v1/transcribe")
@@ -118,12 +128,15 @@ def speak(req: SpeakRequest) -> StreamingResponse:
     """Synthesised speech per line, as base64 16-bit mono WAV."""
 
     def work(progress: Callable[[float], None]) -> dict[str, Any]:
+        targets = _voice_targets(req.reference, {item.voice for item in req.items})
         out = []
         for i, item in enumerate(req.items):
             try:
-                wav, rate = dub.speak(item.text, req.voice.engine, req.voice.model, item.voice, req.voice.speakers)
+                wav, rate = dub.speak(item.text, req.voice.engine, req.voice.model, item.voice, req.voice.speakers, req.voice.espeak, req.voice.romanize)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
+            if wav.size and targets.get(item.voice) is not None:
+                wav, rate = voiceclone.convert(wav, rate, targets[item.voice])
             out.append({"audio": dub.wav_b64(wav, rate), "duration_ms": round(len(wav) * 1000 / rate)})
             progress((i + 1) / len(req.items))
         return {"items": out}
@@ -131,9 +144,33 @@ def speak(req: SpeakRequest) -> StreamingResponse:
     return _stream(work)
 
 
+_voice_cache: dict[tuple[str, int], Any] = {}
+
+
+def _voice_targets(ref: VoiceReference | None, voices: set[int]) -> dict[int, Any]:
+    """Each speaker's voice embedding, learnt once per job (the worker sends one URL for all batches)."""
+    if ref is None or not voiceclone.available():
+        return {}
+    key = ref.audio_url.split("?")[0]
+    missing = [v for v in voices if (key, v) not in _voice_cache and v < len(ref.speakers)]
+    if missing:
+        from faster_whisper.audio import decode_audio
+
+        with download(ref.audio_url, suffix=".flac") as path:
+            audio = decode_audio(path, sampling_rate=16000)
+        for v in missing:
+            clip = voiceclone.speaker_reference(audio, 16000, ref.speakers[v])
+            _voice_cache[(key, v)] = voiceclone.embedding(clip, 16000) if clip is not None else None
+        while len(_voice_cache) > 64:
+            _voice_cache.pop(next(iter(_voice_cache)))
+    return {v: _voice_cache.get((key, v)) for v in voices}
+
+
 @app.post("/v1/dub/unload")
 def unload_dub_models() -> dict[str, bool]:
     dub.unload()
+    voiceclone.unload()
+    _voice_cache.clear()
     return {"ok": True}
 
 
