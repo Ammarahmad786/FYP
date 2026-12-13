@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { lastStartedIndex } from "@creatorsync/core/captions/paging";
+import { spaceBetween } from "@creatorsync/core/captions/spacing";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
 import { isWordCut } from "@creatorsync/core/edl";
 import { formatClock } from "@/lib/format";
@@ -190,7 +191,8 @@ const Paragraph = memo(
         >
           {w.text}
         </span>,
-        " ",
+        // No space inside Japanese, Chinese, Thai… (still one span per word, for click-to-seek).
+        i < turn.to && spaceBetween(w.text, words[i + 1].text) ? " " : null,
       );
     }
     return (

@@ -74,7 +74,8 @@ def _piper(key: str):
     log.info("loading piper voice %s", key)
     onnx = hf_hub_download(PIPER_REPO, f"{folder}/{key}.onnx")
     hf_hub_download(PIPER_REPO, f"{folder}/{key}.onnx.json")
-    return PiperVoice.load(onnx)
+    # Chinese voices fetch a pronunciation model on first use; keep it with the other models, not in /app.
+    return PiperVoice.load(onnx, download_dir=os.path.join(os.getenv("HF_HOME", "/models"), "piper"))
 
 
 @lru_cache(maxsize=1)

@@ -6,6 +6,7 @@
 import { estimateLineEm } from "./captions/fit";
 import { buildPages, type CaptionPage } from "./captions/paging";
 import type { CaptionStyle, Word } from "./types";
+import { spaceBetween } from "./captions/spacing";
 
 export interface AssOptions {
   width: number;
@@ -127,7 +128,8 @@ function pageText(page: CaptionPage, activeIndex: number, style: CaptionStyle, b
           if (i < activeIndex && past) return `{${past}}${text}{\\r}`;
           return text;
         })
-        .join(" "),
+        .map((t, k) => (k > 0 && spaceBetween(line[k - 1].text, line[k].text) ? ` ${t}` : t))
+        .join(""),
     )
     .join("\\N");
 }
@@ -144,7 +146,8 @@ function karaokeText(page: CaptionPage, style: CaptionStyle): string {
           const text = escapeText(style.uppercase ? w.text.toUpperCase() : w.text);
           return `{\\kf${cs}}${text}`;
         })
-        .join(" "),
+        .map((t, k) => (k > 0 && spaceBetween(line[k - 1].text, line[k].text) ? ` ${t}` : t))
+        .join(""),
     )
     .join("\\N");
 }

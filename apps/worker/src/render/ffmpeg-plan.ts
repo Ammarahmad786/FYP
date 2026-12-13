@@ -64,7 +64,9 @@ export function buildFfmpegPlan(p: FfmpegPlanInput): FfmpegPlan {
 
   if (withVideo) {
     const { width: W, height: H } = p.output;
-    const subs = p.subtitles ? `,subtitles=f=${p.subtitles}${p.fontsDir ? `:fontsdir=${p.fontsDir}` : ""}` : "";
+    // The `ass` filter hands the file to libass as written. `subtitles` re-parses it through FFmpeg's
+    // subtitle decoder, which loses what complex scripts need: Urdu, Arabic… came out as boxes.
+    const subs = p.subtitles ? `,ass=f=${p.subtitles}${p.fontsDir ? `:fontsdir=${p.fontsDir}` : ""}` : "";
     if (p.panels && p.panels.length >= 2) {
       const n = p.panels.length;
       const boxes = p.panels.map(({ rect }) => {

@@ -30,16 +30,28 @@ EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s CMD node -e "fetch('http://localhost:4000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["npx", "tsx", "apps/api/src/server.ts"]
 
-# ── Worker: FFmpeg + libass, emoji font, and Chrome Headless Shell for Remotion ───────────────
-FROM source AS worker
+# ── Worker: FFmpeg + libass, fonts, and Chrome Headless Shell for Remotion ────────────────────
+# System packages and the browser come before the source, so editing code doesn't re-download them.
+FROM ${NODE_IMAGE} AS worker-system
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg fonts-noto-color-emoji ca-certificates \
       libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libgbm1 libasound2 libxrandr2 libxkbcommon0 \
       libxfixes3 libxcomposite1 libxdamage1 libpango-1.0-0 libcairo2 libcups2 \
     && rm -rf /var/lib/apt/lists/*
+# Complete Noto fonts so captions render in every script (see apps/worker/src/render/fonts.ts).
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM worker-system AS worker-browser
+WORKDIR /app
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false
+COPY --from=deps /app /app
 # Bake the browser into the image instead of downloading it on the first render. Remotion caches it
 # under the nearest package.json to the working directory, which is /app at runtime too.
 RUN node -e "import('@remotion/renderer').then((m) => m.ensureBrowser())" && chown -R node:node /app/node_modules/.remotion
+
+FROM worker-browser AS worker
+COPY . .
 ENV NODE_ENV=production
 RUN mkdir -p /app/.data/scratch && chown -R node:node /app/.data
 USER node

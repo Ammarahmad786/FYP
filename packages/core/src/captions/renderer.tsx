@@ -5,6 +5,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CaptionStyle, Word } from "../types";
 import type { CaptionPage } from "./paging";
+import { spaceBetween } from "./spacing";
 
 /** Caption sizes are authored against a 1080px short edge (1080×1920 for 9:16). */
 export const CAPTION_REFERENCE_PX = 1080;
@@ -85,7 +86,7 @@ export function CaptionText({
       {lines.map((line, li) => (
         // Lines are already chunked by maxWordsPerLine; never let the pop's extra room re-wrap one.
         <div key={li} style={{ whiteSpace: "nowrap" }}>
-          {line.map((w) => {
+          {line.map((w, k) => {
             i++;
             const state = i === activeIndex ? "active" : i < activeIndex ? "past" : "future";
             return (
@@ -97,6 +98,8 @@ export function CaptionText({
                 scale={scale}
                 elapsedMs={activeElapsedMs}
                 progress={activeProgress}
+                gapBefore={k > 0 && spaceBetween(line[k - 1].text, w.text)}
+                gapAfter={k < line.length - 1 && spaceBetween(w.text, line[k + 1].text)}
               />
             );
           })}
@@ -113,9 +116,12 @@ interface CaptionWordProps {
   scale: number;
   elapsedMs: number;
   progress: number;
+  /** False beside a neighbour in the same unspaced script (Japanese, Chinese, Thai…). */
+  gapBefore?: boolean;
+  gapAfter?: boolean;
 }
 
-function CaptionWord({ word, state, style, scale, elapsedMs, progress }: CaptionWordProps) {
+function CaptionWord({ word, state, style, scale, elapsedMs, progress, gapBefore = true, gapAfter = true }: CaptionWordProps) {
   const active = state === "active";
   const boxed = active && !!style.highlightBoxColor;
   const color = active ? style.activeWordColor : state === "past" ? (style.pastWordColor ?? style.textColor) : style.textColor;
@@ -138,7 +144,8 @@ function CaptionWord({ word, state, style, scale, elapsedMs, progress }: Caption
   // spacing is deterministic and identical in the preview and in Remotion renders.
   const grow = transformScale(style.animation, k) - 1;
   const overflowEm = active ? (grow / 2) * word.text.length * 0.62 : 0;
-  const margin = `0 calc(${(0.2 + overflowEm).toFixed(3)}em + ${(strokePx / 2).toFixed(2)}px)`;
+  const side = `calc(${(0.2 + overflowEm).toFixed(3)}em + ${(strokePx / 2).toFixed(2)}px)`;
+  const margin = `0 ${gapAfter ? side : `${overflowEm.toFixed(3)}em`} 0 ${gapBefore ? side : `${overflowEm.toFixed(3)}em`}`;
 
   return (
     <span

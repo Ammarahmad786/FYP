@@ -114,9 +114,7 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
     log("engine: ffmpeg");
     let subtitles: string | undefined;
     if (exp.burnCaptions && words2.length) {
-      // libass can't lay out Nastaliq (every glyph renders as a box); Naskh covers the same Urdu letters.
-      const family = style.fontFamily === "Noto Nastaliq Urdu" ? "Noto Naskh Arabic" : style.fontFamily;
-      const fontName = await prepareFont(family, style.fontWeight, path.join(scratch, "fonts"));
+      const fontName = await prepareFont(style.fontFamily, style.fontWeight, path.join(scratch, "fonts"));
       await fs.writeFile(path.join(scratch, "captions.ass"), toASS(words2, { ...style, fontFamily: fontName }, { ...size, fontName, watermark: settings.watermark }));
       subtitles = "captions.ass";
     }

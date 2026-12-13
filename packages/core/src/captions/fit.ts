@@ -3,6 +3,7 @@
 // renderer measures real widths instead; these numbers err slightly wide so estimates fit too.
 
 import type { CaptionStyle } from "../types";
+import { joinWords, spaceBetween } from "./spacing";
 
 /** Average advance width (em) of a character at the weights the presets use, as [uppercase, lowercase]. */
 const CHAR_EM: Record<string, [number, number]> = {
@@ -45,7 +46,8 @@ const WORD_MARGIN_EM = 0.4;
 /** Estimated width of one caption line in em of the caption font, including word gaps. */
 export function estimateLineEm(words: string[], style: Pick<CaptionStyle, "fontFamily" | "uppercase" | "letterSpacing">): number {
   const [upper, lower] = CHAR_EM[style.fontFamily] ?? FALLBACK_EM;
-  const chars = [...words.join(" ")].map((c) => (style.uppercase ? c.toUpperCase() : c));
+  const chars = [...joinWords(words)].map((c) => (style.uppercase ? c.toUpperCase() : c));
   const glyphs = chars.reduce((sum, c) => sum + (c === " " ? SPACE_EM : c !== c.toLowerCase() ? upper : lower), 0);
-  return glyphs + style.letterSpacing * chars.length + Math.max(0, words.length - 1) * (WORD_MARGIN_EM - SPACE_EM);
+  const gaps = words.slice(1).filter((w, i) => spaceBetween(words[i], w)).length;
+  return glyphs + style.letterSpacing * chars.length + gaps * (WORD_MARGIN_EM - SPACE_EM);
 }

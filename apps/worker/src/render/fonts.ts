@@ -62,8 +62,25 @@ const PACKAGES: Record<string, string> = {
   "Noto Sans TC": "noto-sans-tc",
 };
 
+// fontsource splits each Noto script font into many files (125 for Japanese) that all carry one
+// internal name, and libass loads only the first file with a given name: characters from the rest
+// rendered as boxes, or shaped apart from their vowel signs. The worker image has the complete
+// Noto fonts (fonts-noto-core, fonts-noto-cjk), so libass uses those for every Noto family.
+const SYSTEM_NAMES: Record<string, string> = {
+  "Noto Sans JP": "Noto Sans CJK JP",
+  "Noto Sans SC": "Noto Sans CJK SC",
+  "Noto Sans TC": "Noto Sans CJK TC",
+  "Noto Sans KR": "Noto Sans CJK KR",
+};
+
 /** Copies the font for `family`/`weight` into `dir`. Returns the family libass should use. */
 export async function prepareFont(family: string, weight: number, dir: string): Promise<string> {
+  if (family.startsWith("Noto ") && PACKAGES[family]) {
+    await fs.mkdir(dir, { recursive: true });
+    const inter = path.join(path.dirname(require.resolve("@fontsource/inter/package.json")), "files", "inter-latin-600-normal.woff");
+    await fs.copyFile(inter, path.join(dir, "inter-latin-600-normal.woff"));
+    return SYSTEM_NAMES[family] ?? family;
+  }
   const pkg = PACKAGES[family] ?? PACKAGES.Inter;
   const resolvedFamily = PACKAGES[family] ? family : "Inter";
   const filesDir = path.join(path.dirname(require.resolve(`@fontsource/${pkg}/package.json`)), "files");
