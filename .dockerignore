@@ -1,0 +1,15 @@
+**/node_modules
+**/.next
+**/.turbo
+**/*.tsbuildinfo
+.data
+.env
+.env.*
+!.env.example
+.git
+.omc
+.claude
+services/ml/.venv
+**/__pycache__
+packages/db/src/generated
+docs

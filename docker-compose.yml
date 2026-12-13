@@ -1,0 +1,146 @@
+# CreatorSync — full stack on one machine.
+#
+#   docker compose up --build            → web on http://localhost:3000, API on http://localhost:4000
+#
+# RustFS stands in for S3/R2. Browsers reach it on localhost:9000 while services use storage:9000;
+# S3_PUBLIC_ENDPOINT makes presigned URLs work from both sides, and the API creates the bucket and
+# its CORS rule on start (S3_AUTO_CREATE_BUCKET). Secrets come from .env (see
+# .env.example); the defaults below are for local use only.
+
+x-backend-env: &backend-env
+  # A local demo without Clerk keys: NODE_ENV=development AUTH_MODE=dev docker compose up
+  NODE_ENV: ${NODE_ENV:-production}
+  DATABASE_URL: postgresql://creatorsync:creatorsync@postgres:5432/creatorsync
+  REDIS_URL: redis://redis:6379
+  STORAGE_DRIVER: s3
+  S3_BUCKET: creatorsync
+  S3_REGION: us-east-1
+  S3_ENDPOINT: http://storage:9000
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_ACCESS_KEY_ID: ${S3_LOCAL_ACCESS_KEY:-creatorsync}
+  S3_SECRET_ACCESS_KEY: ${S3_LOCAL_SECRET_KEY:-creatorsync-secret}
+  S3_AUTO_CREATE_BUCKET: "true"
+  API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:4000}
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+  SIGNING_SECRET: ${SIGNING_SECRET:?set SIGNING_SECRET in .env}
+  ML_SERVICE_URL: http://ml:8001
+  ASR_PROVIDER: ${ASR_PROVIDER:-whisper}
+  WHISPER_MODEL: ${WHISPER_MODEL:-small}
+  DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+  AUTH_MODE: ${AUTH_MODE:-clerk}
+  CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+  CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-}
+  STRIPE_PRICE_BUSINESS: ${STRIPE_PRICE_BUSINESS:-}
+  STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-}
+  RENDER_ENGINE: ${RENDER_ENGINE:-ffmpeg}
+
+x-healthy: &healthy
+  condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: creatorsync
+      POSTGRES_PASSWORD: creatorsync
+      POSTGRES_DB: creatorsync
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U creatorsync"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # BullMQ needs keys never evicted.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # S3-compatible object storage for local use (production uses R2/S3).
+  storage:
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_LOCAL_ACCESS_KEY:-creatorsync}
+      RUSTFS_SECRET_KEY: ${S3_LOCAL_SECRET_KEY:-creatorsync-secret}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [storage:/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: apply migrations and seed system caption presets before anything else starts.
+  migrate:
+    build: { context: ., target: source }
+    command: ["sh", "-c", "npm run deploy -w @creatorsync/db && npm run seed -w @creatorsync/backend"]
+    environment:
+      DATABASE_URL: postgresql://creatorsync:creatorsync@postgres:5432/creatorsync
+      SIGNING_SECRET: ${SIGNING_SECRET:?set SIGNING_SECRET in .env}
+    depends_on: { postgres: *healthy }
+
+  api:
+    build: { context: ., target: api }
+    environment: *backend-env
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: *healthy
+      redis: *healthy
+      storage: *healthy
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., target: worker }
+    environment:
+      <<: *backend-env
+      WORKER_SCRATCH_DIR: /app/.data/scratch
+    depends_on:
+      postgres: *healthy
+      redis: *healthy
+      ml: *healthy
+      migrate: { condition: service_completed_successfully }
+    # Chrome (Remotion) needs more shared memory than Docker's 64 MB default.
+    shm_size: 1gb
+    restart: unless-stopped
+
+  ml:
+    build: { context: services/ml }
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      HF_TOKEN: ${HF_TOKEN:-}
+    # Lip sync needs wav2lip_gan.pth here (non-commercial licence, so it is not downloaded automatically).
+    volumes: [models:/models, ./.data/models:/weights:ro]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:-http://localhost:4000}
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+    environment:
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+      # Server components reach the API over the Compose network; browsers use the published port.
+      API_INTERNAL_URL: http://api:4000
+    ports: ["3000:3000"]
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  redis:
+  storage:
+  models:

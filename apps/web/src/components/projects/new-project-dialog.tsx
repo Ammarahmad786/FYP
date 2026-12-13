@@ -1,0 +1,125 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { FileVideo, Loader2, Plus, UploadCloud } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { refreshMe } from "@/hooks/use-me";
+import { ApiError, uploadFile } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+export function NewProjectDialog() {
+  const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const router = useRouter();
+
+  const start = async () => {
+    if (!file) return;
+    abort.current = new AbortController();
+    setProgress(0);
+    try {
+      const projectId = await uploadFile(file, setProgress, abort.current.signal);
+      refreshMe();
+      toast.success("Upload complete", { description: "Transcribing and finding clips. This page updates as each step finishes." });
+      router.push(`/studio/${projectId}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 402) {
+        toast.error("Not enough upload minutes", {
+          description: e.message,
+          action: { label: "See plans", onClick: () => router.push("/billing") },
+        });
+      } else if (!abort.current.signal.aborted) {
+        toast.error("Upload failed", { description: (e as Error).message });
+      }
+      setProgress(null);
+    }
+  };
+
+  return (
+    <Dialog
+      onOpenChange={(open) => {
+        if (open) return;
+        abort.current?.abort();
+        setFile(null);
+        setProgress(null);
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button>
+          <Plus /> New project
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New project</DialogTitle>
+          <DialogDescription>Video or audio up to 4 GB. Uploads resume if your connection drops.</DialogDescription>
+        </DialogHeader>
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            const f = e.dataTransfer.files[0];
+            if (f) setFile(f);
+          }}
+          className={cn(
+            "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-8 text-center transition",
+            dragging ? "border-primary bg-primary/10" : "hover:border-primary/50 hover:bg-muted/40",
+          )}
+        >
+          {file ? (
+            <>
+              <FileVideo className="size-8 text-primary" />
+              <span className="font-medium">{file.name}</span>
+              <span className="text-xs text-muted-foreground">{(file.size / 1e6).toFixed(1)} MB</span>
+            </>
+          ) : (
+            <>
+              <UploadCloud className="size-8 text-muted-foreground" />
+              <span className="font-medium">Drop a video here or click to browse</span>
+              <span className="text-xs text-muted-foreground">MP4, MOV, MKV, WebM, MP3, WAV</span>
+            </>
+          )}
+          <input
+            type="file"
+            disabled={progress !== null}
+            accept="video/*,audio/*"
+            className="sr-only"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        {progress !== null && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>{progress < 1 ? "Uploading…" : "Finishing upload…"}</span>
+              <span className="font-mono tabular-nums">{Math.floor(progress * 100)}%</span>
+            </div>
+            <Progress value={progress * 100} className="h-1.5" />
+          </div>
+        )}
+        <DialogFooter>
+          <Button disabled={!file || progress !== null} onClick={start}>
+            {progress !== null && <Loader2 className="animate-spin" />} Upload & process
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

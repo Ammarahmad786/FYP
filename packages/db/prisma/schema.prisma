@@ -1,0 +1,966 @@
+// CreatorSync — Phase 1 data model
+// Conventions:
+//   * All media times are integer milliseconds (startMs/endMs) relative to the source media.
+//   * Credits are tracked in SECONDS of processed source media; the ledger is the source of truth,
+//     Workspace.creditBalanceSeconds is a denormalised cache updated in the same transaction.
+//   * Large/variable payloads (reframe keyframes, score breakdowns, provider metadata) live in Json
+//     columns and are validated with Zod at the API boundary.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────
+
+enum WorkspaceRole {
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum PlanTier {
+  FREE
+  PRO
+  BUSINESS
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  PAUSED
+  CANCELED
+  INCOMPLETE
+}
+
+enum CreditReason {
+  PERIOD_GRANT        // monthly allowance
+  TOP_UP              // one-off purchase
+  RESERVATION         // held when a job is enqueued
+  RESERVATION_RELEASE // returned when a job fails / is cancelled
+  USAGE               // final charge on job completion
+  REFUND
+  ADJUSTMENT          // manual admin correction
+  EXPIRY              // unused allowance expired at period end
+}
+
+enum ProjectStatus {
+  DRAFT
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+enum MediaKind {
+  SOURCE_VIDEO
+  SOURCE_AUDIO
+  AUDIO_EXTRACT  // 16 kHz mono WAV/FLAC for ASR
+  AUDIO_ENHANCED // denoised / normalised track
+  PROXY          // low-res H.264 for the browser editor
+  THUMBNAIL
+  WAVEFORM       // peaks JSON for the timeline
+  BROLL
+  IMAGE
+  STICKER
+  SFX
+  LOGO
+  FONT
+  VOICE_SAMPLE
+  TTS_AUDIO
+  RENDER         // final MP4
+  SUBTITLE       // SRT / VTT / ASS / JSON export
+  FACE_TRACKS    // face-tracking samples + tracks JSON (reframing input)
+}
+
+enum MediaStatus {
+  PENDING_UPLOAD
+  UPLOADING
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+  DELETED
+}
+
+enum StorageProvider {
+  S3
+  R2
+  LOCAL // development: files on the API host's disk
+}
+
+enum TranscriptionProvider {
+  WHISPER
+  DEEPGRAM
+  MANUAL
+}
+
+enum JobType {
+  PROBE
+  TRANSCODE_PROXY
+  EXTRACT_AUDIO
+  GENERATE_WAVEFORM
+  TRANSCRIBE
+  DIARIZE
+  ENHANCE_AUDIO
+  DETECT_SILENCE
+  DETECT_FILLERS
+  ANALYZE_VIRALITY
+  GENERATE_COPY
+  TRACK_FACES
+  REFRAME
+  AUTO_EMOJI
+  AUTO_BROLL
+  TRANSLATE
+  TTS
+  VOICE_CLONE
+  DUB
+  RENDER
+  EXPORT_SUBTITLES
+  PUBLISH
+}
+
+enum JobStatus {
+  QUEUED
+  ACTIVE
+  WAITING_CHILDREN
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum AspectRatio {
+  LANDSCAPE_16_9
+  PORTRAIT_9_16
+  SQUARE_1_1
+  PORTRAIT_4_5
+}
+
+enum CaptionPreset {
+  HORMOZI
+  KARAOKE
+  MINIMALIST
+  CYBERPUNK
+  BOLD_POP
+  CUSTOM
+}
+
+enum CaptionAnimation {
+  NONE
+  POP
+  BOUNCE
+  KARAOKE_FILL
+  TYPEWRITER
+  FADE
+}
+
+enum TextAlign {
+  LEFT
+  CENTER
+  RIGHT
+}
+
+enum ClipLayout {
+  SINGLE_SPEAKER
+  SPLIT_SCREEN
+  GRID // 3 stacked rows or a 2×2 grid, one speaker per panel
+  PICTURE_IN_PICTURE
+  FULL_FRAME_BLUR_FILL
+}
+
+enum ClipStatus {
+  SUGGESTED
+  ACCEPTED
+  REJECTED
+  RENDERING
+  RENDERED
+}
+
+enum EditSource {
+  MANUAL     // timeline razor
+  TRANSCRIPT // text-based edit (deleted words)
+  SILENCE
+  FILLER
+  REPETITION
+}
+
+enum OverlayType {
+  EMOJI
+  STICKER
+  SFX
+  BROLL
+  TEXT
+  LOGO
+  WATERMARK
+}
+
+enum OverlayOrigin {
+  AI
+  MANUAL
+  BRAND_KIT
+}
+
+enum ExportFormat {
+  MP4
+  MOV
+  MP3
+  WAV
+  SRT
+  VTT
+  ASS
+  TXT
+  JSON
+}
+
+enum SocialPlatform {
+  YOUTUBE
+  TIKTOK
+  INSTAGRAM
+  LINKEDIN
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  CANCELED
+}
+
+// ─────────────────────────────────────────────────────────────
+// IDENTITY & WORKSPACES
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id         String   @id @default(cuid())
+  authId     String   @unique // Clerk / NextAuth subject
+  email      String   @unique
+  name       String?
+  avatarUrl  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  ownedWorkspaces  Workspace[]       @relation("WorkspaceOwner")
+  memberships      WorkspaceMember[]
+  invitesSent      WorkspaceInvite[]
+  projectsCreated  Project[]
+  mediaUploaded    MediaFile[]
+  editDecisions    EditDecision[]
+  comments         Comment[]
+  jobsRequested    ProcessingJob[]
+  exportsRequested Export[]
+  socialAccounts   SocialAccount[]
+  voiceConsents    VoiceProfile[]
+}
+
+model Workspace {
+  id                    String   @id @default(cuid())
+  name                  String
+  slug                  String   @unique
+  ownerId               String
+  creditBalanceSeconds  Int      @default(0) // cached; see CreditTransaction
+  creditReservedSeconds Int      @default(0) // held by in-flight jobs
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  owner              User                @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members            WorkspaceMember[]
+  invites            WorkspaceInvite[]
+  subscription       Subscription?
+  creditTransactions CreditTransaction[]
+  projects           Project[]
+  mediaFiles         MediaFile[]
+  fonts              Font[]
+  subtitleStyles     SubtitleStyle[]
+  brandKits          BrandKit[]
+  voiceProfiles      VoiceProfile[]
+  socialAccounts     SocialAccount[]
+  scheduledPosts     ScheduledPost[]
+  jobs               ProcessingJob[]
+
+  @@index([ownerId])
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(EDITOR)
+  joinedAt    DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model WorkspaceInvite {
+  id          String        @id @default(cuid())
+  workspaceId String
+  email       String
+  role        WorkspaceRole @default(EDITOR)
+  tokenHash   String        @unique
+  status      InviteStatus  @default(PENDING)
+  invitedById String
+  expiresAt   DateTime
+  createdAt   DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User      @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status])
+  @@index([email])
+}
+
+// ─────────────────────────────────────────────────────────────
+// BILLING & CREDITS
+// ─────────────────────────────────────────────────────────────
+
+model Subscription {
+  id                       String             @id @default(cuid())
+  workspaceId              String             @unique
+  plan                     PlanTier           @default(FREE)
+  status                   SubscriptionStatus @default(ACTIVE)
+  billingProvider          String             @default("stripe")
+  providerCustomerId       String?            @unique
+  providerSubscriptionId   String?            @unique
+  includedSecondsPerPeriod Int? // null = unlimited (Enterprise)
+  maxExportHeight          Int                @default(1080)
+  watermarkRequired        Boolean            @default(true)
+  currentPeriodStart       DateTime?
+  currentPeriodEnd         DateTime?
+  cancelAtPeriodEnd        Boolean            @default(false)
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([status, currentPeriodEnd])
+}
+
+// Append-only ledger. Every balance change is one row; idempotencyKey makes
+// webhook replays and job retries safe.
+model CreditTransaction {
+  id                  String       @id @default(cuid())
+  workspaceId         String
+  deltaSeconds        Int // +grant / -usage
+  balanceAfterSeconds Int
+  reason              CreditReason
+  jobId               String?
+  idempotencyKey      String       @unique
+  note                String?
+  createdAt           DateTime     @default(now())
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  job       ProcessingJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt(sort: Desc)])
+  @@index([jobId])
+}
+
+// Dedupe store for Stripe / LemonSqueezy webhooks.
+model BillingEvent {
+  id          String   @id // provider event id
+  type        String
+  payload     Json
+  processedAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// PROJECTS & MEDIA
+// ─────────────────────────────────────────────────────────────
+
+model Project {
+  id              String        @id @default(cuid())
+  workspaceId     String
+  createdById     String
+  name            String
+  status          ProjectStatus @default(DRAFT)
+  sourceMediaId   String?       @unique
+  aspectRatio     AspectRatio   @default(PORTRAIT_9_16)
+  brandKitId      String?
+  subtitleStyleId String?
+  // Silence/filler auto-cut thresholds and other editor settings.
+  editorSettings  Json          @default("{}")
+  // A dubbed copy points at the project it was translated from.
+  dubOfId         String?
+  dubLanguage     String? // ISO 639-1 target language
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy     User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  sourceMedia   MediaFile?     @relation("ProjectSourceMedia", fields: [sourceMediaId], references: [id], onDelete: SetNull)
+  brandKit      BrandKit?      @relation(fields: [brandKitId], references: [id], onDelete: SetNull)
+  subtitleStyle SubtitleStyle? @relation(fields: [subtitleStyleId], references: [id], onDelete: SetNull)
+  dubOf         Project?       @relation("ProjectDubs", fields: [dubOfId], references: [id], onDelete: SetNull)
+  dubs          Project[]      @relation("ProjectDubs")
+
+  media         MediaFile[]     @relation("ProjectMedia")
+  editDecisions EditDecision[]
+  clips         Clip[]
+  overlays      Overlay[]
+  exports       Export[]
+  comments      Comment[]
+  jobs          ProcessingJob[]
+
+  @@index([workspaceId, deletedAt, updatedAt(sort: Desc)])
+  @@index([createdById])
+  @@index([dubOfId])
+}
+
+model MediaFile {
+  id           String      @id @default(cuid())
+  workspaceId  String
+  projectId    String?
+  uploadedById String?
+  parentId     String? // derived assets (proxy, audio extract, render) point at their source
+  kind         MediaKind
+  status       MediaStatus @default(PENDING_UPLOAD)
+  originalName String?
+
+  // Storage
+  storageProvider   StorageProvider @default(R2)
+  bucket            String
+  storageKey        String          @unique
+  multipartUploadId String?
+  partSizeBytes     Int?
+  partsCompleted    Int             @default(0)
+  checksumSha256    String?
+
+  // ffprobe output
+  mimeType      String?
+  sizeBytes     BigInt?
+  durationMs    Int?
+  width         Int?
+  height        Int?
+  fps           Float?
+  videoCodec    String?
+  audioCodec    String?
+  sampleRate    Int?
+  audioChannels Int?
+  metadata      Json?
+
+  // Stock B-roll provenance (Pexels / Storyblocks id) + semantic search vector id
+  externalSource String?
+  externalId     String?
+
+  error     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  workspace       Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project         Project?    @relation("ProjectMedia", fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy      User?       @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  parent          MediaFile?  @relation("MediaDerivatives", fields: [parentId], references: [id], onDelete: Cascade)
+  derivatives     MediaFile[] @relation("MediaDerivatives")
+  sourceOfProject Project?    @relation("ProjectSourceMedia")
+
+  transcripts     Transcript[]
+  clipsFromSource Clip[]          @relation("ClipSource")
+  overlays        Overlay[]
+  font            Font?
+  exportOutput    Export?
+  voiceSamples    VoiceProfile[]
+  jobs            ProcessingJob[]
+  brandLogos      BrandKit[]      @relation("BrandKitLogo")
+  brandWatermarks BrandKit[]      @relation("BrandKitWatermark")
+  brandIntros     BrandKit[]      @relation("BrandKitIntro")
+  brandOutros     BrandKit[]      @relation("BrandKitOutro")
+
+  @@index([workspaceId, kind, createdAt(sort: Desc)])
+  @@index([projectId, kind])
+  @@index([parentId, kind])
+  @@index([status, updatedAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// TRANSCRIPTS (word-level)
+// ─────────────────────────────────────────────────────────────
+
+model Transcript {
+  id               String                @id @default(cuid())
+  mediaFileId      String
+  language         String // BCP-47: en, ur, hi, es …
+  provider         TranscriptionProvider
+  model            String? // whisper-large-v3, nova-2 …
+  status           JobStatus             @default(QUEUED)
+  version          Int                   @default(1)
+  isPrimary        Boolean               @default(true)
+  translatedFromId String? // set for translated / dubbed transcripts
+  fullText         String?
+  wordCount        Int                   @default(0)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  mediaFile      MediaFile    @relation(fields: [mediaFileId], references: [id], onDelete: Cascade)
+  translatedFrom Transcript?  @relation("TranscriptTranslations", fields: [translatedFromId], references: [id], onDelete: SetNull)
+  translations   Transcript[] @relation("TranscriptTranslations")
+
+  speakers Speaker[]
+  segments TranscriptSegment[]
+  words    TranscriptWord[]
+  clips    Clip[]
+
+  @@unique([mediaFileId, language, version])
+  @@index([mediaFileId, isPrimary])
+}
+
+model Speaker {
+  id           String  @id @default(cuid())
+  transcriptId String
+  label        String // SPEAKER_00 from diarization
+  displayName  String?
+  faceTrackId  String? // links to face-tracking output for reframing
+  faceX        Float? // median horizontal face centre in the source (0–1)
+  faceY        Float? // median vertical face centre (0–1)
+  faceW        Float? // median face width as a fraction of the source width
+  color        String?
+
+  transcript Transcript          @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  segments   TranscriptSegment[]
+
+  @@unique([transcriptId, label])
+}
+
+model TranscriptSegment {
+  id           String  @id @default(cuid())
+  transcriptId String
+  speakerId    String?
+  index        Int
+  startMs      Int
+  endMs        Int
+  text         String
+  confidence   Float?
+
+  transcript Transcript       @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  speaker    Speaker?         @relation(fields: [speakerId], references: [id], onDelete: SetNull)
+  words      TranscriptWord[]
+
+  @@unique([transcriptId, index])
+  @@index([transcriptId, startMs])
+}
+
+model TranscriptWord {
+  id           String  @id @default(cuid())
+  transcriptId String
+  segmentId    String
+  index        Int // global order within transcript
+  startMs      Int
+  endMs        Int
+  text         String
+  confidence   Float?
+  isFiller     Boolean @default(false) // um / ah / you know
+  keywordScore Float? // salience for auto-emoji / B-roll
+  emoji        String?
+
+  transcript Transcript        @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  segment    TranscriptSegment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  comments   Comment[]
+  overlays   Overlay[]
+
+  @@unique([transcriptId, index])
+  @@index([transcriptId, startMs])
+  @@index([segmentId])
+}
+
+// Non-destructive edit decision list. The rendered timeline = source minus active CUT ranges.
+// Text-based editing deletes words → inserts a TRANSCRIPT cut spanning those words.
+model EditDecision {
+  id             String     @id @default(cuid())
+  projectId      String
+  clipId         String? // null = applies to the full project timeline
+  startMs        Int
+  endMs          Int
+  source         EditSource
+  wordStartIndex Int?
+  wordEndIndex   Int?
+  isActive       Boolean    @default(true) // toggled by undo / "restore"
+  createdById    String?
+  createdAt      DateTime   @default(now())
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip      Clip?   @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([projectId, isActive, startMs])
+  @@index([clipId, isActive, startMs])
+}
+
+// ─────────────────────────────────────────────────────────────
+// STYLING & BRAND
+// ─────────────────────────────────────────────────────────────
+
+model Font {
+  id          String   @id @default(cuid())
+  workspaceId String
+  mediaFileId String   @unique
+  family      String
+  weight      Int      @default(400)
+  style       String   @default("normal")
+  format      String // ttf | otf | woff2
+  createdAt   DateTime @default(now())
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  mediaFile      MediaFile       @relation(fields: [mediaFileId], references: [id], onDelete: Cascade)
+  subtitleStyles SubtitleStyle[]
+  brandKits      BrandKit[]
+
+  @@unique([workspaceId, family, weight, style])
+}
+
+model SubtitleStyle {
+  id          String        @id @default(cuid())
+  workspaceId String? // null = system preset available to everyone
+  name        String
+  preset      CaptionPreset @default(CUSTOM)
+  isSystem    Boolean       @default(false)
+
+  fontId           String?
+  fontFamily       String           @default("Inter")
+  fontSizePx       Int              @default(64)
+  fontWeight       Int              @default(800)
+  uppercase        Boolean          @default(false)
+  lineHeight       Float            @default(1.1)
+  letterSpacing    Float            @default(0)
+  align            TextAlign        @default(CENTER)
+  positionY        Float            @default(0.72) // 0 = top, 1 = bottom (normalised)
+  maxWordsPerLine  Int              @default(3)
+  maxLines         Int              @default(2)
+  textColor        String           @default("#FFFFFF")
+  activeWordColor  String           @default("#FACC15")
+  pastWordColor    String?
+  highlightBoxColor String?
+  strokeColor      String?          @default("#000000")
+  strokeWidthPx    Float            @default(6)
+  shadow           String? // CSS-like "0 4 12 rgba(0,0,0,.6)"
+  animation        CaptionAnimation @default(POP)
+  autoEmoji        Boolean          @default(false)
+  extra            Json             @default("{}") // escape hatch for preset-specific knobs
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace     Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  font          Font?      @relation(fields: [fontId], references: [id], onDelete: SetNull)
+  projects      Project[]
+  clips         Clip[]
+  brandDefaults BrandKit[]
+
+  @@index([workspaceId])
+  @@index([isSystem, preset])
+}
+
+model BrandKit {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  name              String
+  isDefault         Boolean  @default(false)
+  primaryColor      String?
+  secondaryColor    String?
+  accentColor       String?
+  palette           String[]
+  fontId            String?
+  defaultStyleId    String?
+  logoMediaId       String?
+  watermarkMediaId  String?
+  watermarkPosition String?  @default("bottom-right")
+  watermarkOpacity  Float?   @default(0.8)
+  introMediaId      String?
+  outroMediaId      String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  font         Font?          @relation(fields: [fontId], references: [id], onDelete: SetNull)
+  defaultStyle SubtitleStyle? @relation(fields: [defaultStyleId], references: [id], onDelete: SetNull)
+  logo         MediaFile?     @relation("BrandKitLogo", fields: [logoMediaId], references: [id], onDelete: SetNull)
+  watermark    MediaFile?     @relation("BrandKitWatermark", fields: [watermarkMediaId], references: [id], onDelete: SetNull)
+  intro        MediaFile?     @relation("BrandKitIntro", fields: [introMediaId], references: [id], onDelete: SetNull)
+  outro        MediaFile?     @relation("BrandKitOutro", fields: [outroMediaId], references: [id], onDelete: SetNull)
+  projects     Project[]
+
+  @@index([workspaceId])
+}
+
+model VoiceProfile {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  name              String
+  provider          String   @default("elevenlabs")
+  externalVoiceId   String
+  sampleMediaId     String?
+  // Voice cloning requires explicit attestation that the speaker consented.
+  consentAttestedAt DateTime
+  consentById       String
+  createdAt         DateTime @default(now())
+
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sampleMedia MediaFile? @relation(fields: [sampleMediaId], references: [id], onDelete: SetNull)
+  consentBy   User       @relation(fields: [consentById], references: [id], onDelete: Restrict)
+
+  @@unique([provider, externalVoiceId])
+  @@index([workspaceId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// CLIPS & OVERLAYS
+// ─────────────────────────────────────────────────────────────
+
+model Clip {
+  id              String      @id @default(cuid())
+  projectId       String
+  sourceMediaId   String
+  transcriptId    String?
+  startMs         Int
+  endMs           Int
+  title           String?
+  hook            String?
+  summary         String?
+  viralScore      Int? // 0–100
+  // { hook, emotion, density, pacing, standalone, rationale }
+  scoreBreakdown  Json?
+  aspectRatio     AspectRatio @default(PORTRAIT_9_16)
+  layout          ClipLayout  @default(SINGLE_SPEAKER)
+  // Crop keyframes: [{ tMs, x, y, w, h, speakerLabel }] — smoothed output of face tracking
+  reframeTrack    Json?
+  subtitleStyleId String?
+  status          ClipStatus  @default(SUGGESTED)
+  rank            Int?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceMedia   MediaFile      @relation("ClipSource", fields: [sourceMediaId], references: [id], onDelete: Cascade)
+  transcript    Transcript?    @relation(fields: [transcriptId], references: [id], onDelete: SetNull)
+  subtitleStyle SubtitleStyle? @relation(fields: [subtitleStyleId], references: [id], onDelete: SetNull)
+
+  socialCopies   ClipSocialCopy[]
+  editDecisions  EditDecision[]
+  overlays       Overlay[]
+  exports        Export[]
+  comments       Comment[]
+  scheduledPosts ScheduledPost[]
+  jobs           ProcessingJob[]
+
+  @@index([projectId, viralScore(sort: Desc)])
+  @@index([projectId, status])
+}
+
+model ClipSocialCopy {
+  id        String         @id @default(cuid())
+  clipId    String
+  platform  SocialPlatform
+  title     String?
+  caption   String
+  hashtags  String[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  clip Clip @relation(fields: [clipId], references: [id], onDelete: Cascade)
+
+  @@unique([clipId, platform])
+}
+
+model Overlay {
+  id          String        @id @default(cuid())
+  projectId   String
+  clipId      String?
+  type        OverlayType
+  origin      OverlayOrigin @default(AI)
+  startMs     Int
+  endMs       Int
+  wordId      String? // anchor word for auto-emoji / SFX
+  mediaFileId String? // sticker / sfx / b-roll asset
+  emoji       String?
+  text        String?
+  // { x, y, w, h, rotation, opacity, animation, volume, fit }
+  transform   Json          @default("{}")
+  zIndex      Int           @default(10)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip      Clip?           @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  word      TranscriptWord? @relation(fields: [wordId], references: [id], onDelete: SetNull)
+  mediaFile MediaFile?      @relation(fields: [mediaFileId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, startMs])
+  @@index([clipId, startMs])
+}
+
+// ─────────────────────────────────────────────────────────────
+// JOBS, EXPORTS, PUBLISHING
+// ─────────────────────────────────────────────────────────────
+
+// Durable mirror of BullMQ jobs: Redis is the queue, Postgres is the record.
+model ProcessingJob {
+  id                    String    @id @default(cuid())
+  workspaceId           String
+  projectId             String?
+  mediaFileId           String?
+  clipId                String?
+  exportId              String?
+  requestedById         String?
+  parentJobId           String? // BullMQ FlowProducer parent
+  type                  JobType
+  status                JobStatus @default(QUEUED)
+  queueName             String
+  bullJobId             String?   @unique
+  progress              Int       @default(0) // 0–100
+  attempts              Int       @default(0)
+  maxAttempts           Int       @default(3)
+  priority              Int       @default(0)
+  input                 Json      @default("{}")
+  output                Json?
+  error                 String?
+  workerId              String?
+  creditReservedSeconds Int       @default(0)
+  creditChargedSeconds  Int       @default(0)
+  queuedAt              DateTime  @default(now())
+  startedAt             DateTime?
+  finishedAt            DateTime?
+
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project?        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  mediaFile   MediaFile?      @relation(fields: [mediaFileId], references: [id], onDelete: SetNull)
+  clip        Clip?           @relation(fields: [clipId], references: [id], onDelete: SetNull)
+  export      Export?         @relation(fields: [exportId], references: [id], onDelete: SetNull)
+  requestedBy User?           @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  parentJob   ProcessingJob?  @relation("JobFlow", fields: [parentJobId], references: [id], onDelete: Cascade)
+  childJobs   ProcessingJob[] @relation("JobFlow")
+
+  creditTransactions CreditTransaction[]
+
+  @@index([workspaceId, status, queuedAt(sort: Desc)])
+  @@index([projectId, type])
+  @@index([mediaFileId, type])
+  @@index([parentJobId])
+  @@index([status, queuedAt])
+}
+
+model Export {
+  id             String       @id @default(cuid())
+  projectId      String
+  clipId         String?
+  requestedById  String?
+  format         ExportFormat
+  height         Int? // 720 / 1080 / 2160
+  fps            Int? // 24 / 30 / 60
+  burnCaptions   Boolean      @default(true)
+  applyWatermark Boolean      @default(false)
+  settings       Json         @default("{}") // codec, bitrate, hw accel, subtitle options
+  status         JobStatus    @default(QUEUED)
+  outputMediaId  String?      @unique
+  error          String?
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip           Clip?           @relation(fields: [clipId], references: [id], onDelete: SetNull)
+  requestedBy    User?           @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  outputMedia    MediaFile?      @relation(fields: [outputMediaId], references: [id], onDelete: SetNull)
+  jobs           ProcessingJob[]
+  scheduledPosts ScheduledPost[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([clipId])
+}
+
+model SocialAccount {
+  id                String         @id @default(cuid())
+  workspaceId       String
+  platform          SocialPlatform
+  externalAccountId String
+  displayName       String?
+  // AES-GCM encrypted with a KMS-held key; never stored in plaintext.
+  accessTokenEnc    String
+  refreshTokenEnc   String?
+  tokenExpiresAt    DateTime?
+  scopes            String[]
+  connectedById     String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connectedBy    User?           @relation(fields: [connectedById], references: [id], onDelete: SetNull)
+  scheduledPosts ScheduledPost[]
+
+  @@unique([workspaceId, platform, externalAccountId])
+}
+
+model ScheduledPost {
+  id              String     @id @default(cuid())
+  workspaceId     String
+  socialAccountId String
+  exportId        String
+  clipId          String?
+  title           String?
+  caption         String
+  hashtags        String[]
+  scheduledFor    DateTime
+  status          PostStatus @default(SCHEDULED)
+  externalPostId  String?
+  externalUrl     String?
+  error           String?
+  publishedAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  export        Export        @relation(fields: [exportId], references: [id], onDelete: Cascade)
+  clip          Clip?         @relation(fields: [clipId], references: [id], onDelete: SetNull)
+
+  @@index([status, scheduledFor])
+  @@index([workspaceId, scheduledFor])
+}
+
+// ─────────────────────────────────────────────────────────────
+// COLLABORATION
+// ─────────────────────────────────────────────────────────────
+
+model Comment {
+  id          String    @id @default(cuid())
+  projectId   String
+  clipId      String?
+  authorId    String
+  parentId    String?
+  body        String
+  timestampMs Int? // anchor on the timeline
+  wordId      String? // anchor on a transcript word
+  resolvedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip    Clip?           @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  author  User            @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent  Comment?        @relation("CommentThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies Comment[]       @relation("CommentThread")
+  word    TranscriptWord? @relation(fields: [wordId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
+  @@index([clipId])
+  @@index([parentId])
+}

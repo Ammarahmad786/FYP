@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt) for the API. SSE needs responses flushed immediately.
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:4000 {
+		flush_interval -1
+		health_uri /readyz
+	}
+}

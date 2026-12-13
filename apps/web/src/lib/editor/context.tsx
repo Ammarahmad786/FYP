@@ -1,0 +1,23 @@
+"use client";
+
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
+import type { ProjectData } from "@creatorsync/core/types";
+import { createEditorStore, type EditorState, type EditorStore } from "./store";
+
+const EditorContext = createContext<EditorStore | null>(null);
+
+export function EditorProvider({ project, children }: { project: ProjectData; children: ReactNode }) {
+  const [store] = useState(() => createEditorStore(project));
+  return <EditorContext.Provider value={store}>{children}</EditorContext.Provider>;
+}
+
+export function useEditorStore(): EditorStore {
+  const store = useContext(EditorContext);
+  if (!store) throw new Error("useEditor must be used inside <EditorProvider>");
+  return store;
+}
+
+export function useEditor<T>(selector: (s: EditorState) => T): T {
+  return useStore(useEditorStore(), selector);
+}

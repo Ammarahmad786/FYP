@@ -1,0 +1,95 @@
+# Production backend on a single VPS (e.g. Hetzner CPX41 / CCX33). The web app runs on Vercel and
+# media lives in Cloudflare R2, so this host only runs the API, workers, ML service, Postgres and
+# Redis, with Caddy terminating TLS. Images come from GHCR (built by .github/workflows/ci.yml).
+#
+#   cd /srv/creatorsync && docker compose -f docker-compose.prod.yml up -d
+#
+# Every variable is read from /srv/creatorsync/.env (see docs/phase-4-deployment.md).
+
+x-env: &env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://creatorsync:${POSTGRES_PASSWORD:?}@postgres:5432/creatorsync
+  REDIS_URL: redis://redis:6379
+  ML_SERVICE_URL: http://ml:8001
+  STORAGE_DRIVER: s3
+  AUTH_MODE: clerk
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN, e.g. api.creatorsync.app}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: creatorsync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: creatorsync
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U creatorsync"], interval: 5s, retries: 20 }
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redis:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+    restart: unless-stopped
+
+  migrate:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/creatorsync-source:${TAG:-latest}
+    env_file: .env
+    environment: *env
+    command: ["sh", "-c", "npm run deploy -w @creatorsync/db && npm run seed -w @creatorsync/backend"]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  api:
+    image: ghcr.io/${GHCR_OWNER}/creatorsync-api:${TAG:-latest}
+    env_file: .env
+    environment: *env
+    depends_on:
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  # Media + render work is CPU-bound; LLM/ASR/vision calls are I/O-bound. Separate pools scale
+  # independently (docker compose up -d --scale worker-media=3).
+  worker-media:
+    image: ghcr.io/${GHCR_OWNER}/creatorsync-worker:${TAG:-latest}
+    env_file: .env
+    environment:
+      <<: *env
+      WORKER_QUEUES: media,render
+    shm_size: 1gb
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  worker-ai:
+    image: ghcr.io/${GHCR_OWNER}/creatorsync-worker:${TAG:-latest}
+    env_file: .env
+    environment:
+      <<: *env
+      WORKER_QUEUES: asr,vision,llm
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  ml:
+    image: ghcr.io/${GHCR_OWNER}/creatorsync-ml:${TAG:-latest}
+    env_file: .env
+    volumes: [models:/models, ./weights:/weights:ro]
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres:
+  redis:
+  models:

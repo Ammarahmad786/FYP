@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # Debian trixie gives FFmpeg 7.1 with libass, which the render tests exercise for real.
+    container: node:24-trixie
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: creatorsync
+          POSTGRES_PASSWORD: creatorsync
+          POSTGRES_DB: creatorsync_test
+        options: --health-cmd "pg_isready -U creatorsync" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+    env:
+      DATABASE_URL: postgresql://creatorsync:creatorsync@postgres:5432/creatorsync_test
+      TEST_DATABASE_URL: postgresql://creatorsync:creatorsync@postgres:5432/creatorsync_test
+      REDIS_URL: redis://redis:6379
+      SIGNING_SECRET: ci-signing-secret-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - run: npm run deploy -w @creatorsync/db
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run lint -w web
+      - run: npm run build -w web
+
+  ml:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run python -c "import app.main, app.faces, app.asr; print('imports ok')"
+
+  images:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, ml]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { name: api, context: ., target: api }
+          - { name: worker, context: ., target: worker }
+          - { name: web, context: ., target: web }
+          - { name: source, context: ., target: source }
+          - { name: ml, context: services/ml, target: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/creatorsync-${{ matrix.name }}:latest
+            ghcr.io/${{ github.repository_owner }}/creatorsync-${{ matrix.name }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.API_PUBLIC_URL }}
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # Rolls the VPS onto the new images. Runs only once the DEPLOY_HOST variable and SSH key secret exist.
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    needs: images
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ vars.DEPLOY_HOST }}
+          username: ${{ vars.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            cd /srv/creatorsync
+            export TAG=${{ github.sha }}
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            docker image prune -f

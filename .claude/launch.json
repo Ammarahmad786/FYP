@@ -1,0 +1,9 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "apps/web", "run", "dev", "--", "--port", "3100"], "port": 3100 },
+    { "name": "api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:api"], "port": 4000 },
+    { "name": "worker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:worker"] },
+    { "name": "ml", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:ml"], "port": 8001 }
+  ]
+}

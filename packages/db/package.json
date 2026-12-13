@@ -1,0 +1,27 @@
+{
+  "name": "@creatorsync/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "migrate": "prisma migrate dev",
+    "deploy": "prisma migrate deploy",
+    "validate": "prisma validate",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "dotenv": "^18.0.9"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1",
+    "typescript": "^5",
+    "@types/node": "^20"
+  }
+}

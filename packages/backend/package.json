@@ -1,0 +1,31 @@
+{
+  "name": "@creatorsync/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Server-side plumbing shared by the API and workers: config, storage, queues, job payloads.",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "seed": "tsx --env-file-if-exists=../../.env src/seed.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1157.0",
+    "@aws-sdk/s3-request-presigner": "^3.1157.0",
+    "@creatorsync/core": "*",
+    "@creatorsync/db": "*",
+    "bullmq": "^6.5.0",
+    "ioredis": "^6.0.0",
+    "stripe": "^23.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5",
+    "vitest": "^4.1.12",
+    "tsx": "^4.23.15"
+  }
+}

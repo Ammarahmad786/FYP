@@ -1,0 +1,23 @@
+{
+  "name": "@creatorsync/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure domain logic shared by the web editor, API, workers and renderer.",
+  "exports": {
+    "./captions/renderer": "./src/captions/renderer.tsx",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "typescript": "^5",
+    "vitest": "^4.1.12"
+  }
+}
