@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +43,49 @@ describe.skipIf(!hasFfmpeg)("rendering with ffmpeg", () => {
     await ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(dir, "src.mp4")]);
   });
   afterAll(() => fs.rm(dir, { recursive: true, force: true }));
+
+  it("draws overlays and titles at their time and place, and mixes sounds", async () => {
+    await ffmpeg(["-f", "lavfi", "-i", "color=c=red:size=100x100", "-frames:v", "1", path.join(dir, "red.png")]);
+    await ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=320x180:rate=30:duration=3", "-f", "lavfi", "-i", "sine=frequency=880:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(dir, "blue.mp4")]);
+    const font = await prepareFont("Inter", 700, path.join(dir, "fonts"));
+    const text = { id: "t", kind: "TEXT" as const, track: 0, startMs: 0, endMs: 1000, text: "MMMM", x: 0.5, y: 0.1, sizePx: 200, color: "#ffffff", background: "#00ff00", fontFamily: "Inter", fontName: font };
+    await fs.writeFile(path.join(dir, "titles.ass"), toASS([], CAPTION_PRESETS.HORMOZI, { width: 640, height: 360, fontName: font, texts: [text] }));
+    const plan = buildFfmpegPlan({
+      input: path.join(dir, "src.mp4"),
+      // Out of source order, and the source itself muted: anything audible comes from the items.
+      keep: [{ startMs: 4000, endMs: 6000, volume: 0 }, { startMs: 0, endMs: 2000, volume: 0 }],
+      hasAudio: true,
+      hasVideo: true,
+      source: { width: 640, height: 360 },
+      output: { width: 640, height: 360, fps: 30 },
+      keyframes: null,
+      overlays: [
+        { file: path.join(dir, "blue.mp4"), media: "video", hasAudio: true, startMs: 1000, endMs: 2000, trimMs: 500, volume: 1, full: true, x: 0.5, y: 0.5, w: 1, opacity: 1 },
+        { file: path.join(dir, "red.png"), media: "image", hasAudio: false, startMs: 1500, endMs: 3000, trimMs: 0, volume: 1, full: false, x: 0.25, y: 0.5, w: 0.2, opacity: 1 },
+      ],
+      subtitles: "titles.ass",
+      fontsDir: "fonts",
+      mode: "video",
+      outFile: "items.mp4",
+    });
+    await fs.writeFile(path.join(dir, "graph.txt"), plan.filterGraph);
+    await ffmpeg(plan.args, { cwd: dir });
+    const out = path.join(dir, "items.mp4");
+    expect(Math.abs((await ffprobe(out)).durationMs - 4000)).toBeLessThan(80);
+    const pixel = (t: number, x: number, y: number) => [...execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", out, "-frames:v", "1", "-vf", `crop=2:2:${x}:${y},format=rgb24`, "-f", "rawvideo", "-"]).subarray(0, 3)];
+    const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 45);
+    expect(near(pixel(1.2, 500, 180), [0, 0, 254])).toBe(true); // full-frame video
+    expect(near(pixel(1.8, 160, 180), [254, 0, 0])).toBe(true); // picture above it, at 25%
+    expect(near(pixel(2.5, 160, 180), [254, 0, 0])).toBe(true); // still there after the video ends
+    expect(near(pixel(2.5, 500, 180), [0, 0, 254])).toBe(false);
+    expect(near(pixel(3.5, 160, 180), [254, 0, 0])).toBe(false);
+    const loudness = (from: number) => Number(/mean_volume: (-?[\d.]+)/.exec(spawnSync("ffmpeg", ["-ss", String(from), "-t", "0.6", "-i", out, "-af", "volumedetect", "-f", "null", "-"]).stderr.toString())![1]);
+    expect(loudness(0.2)).toBeLessThan(-60);
+    expect(loudness(1.2)).toBeGreaterThan(-35);
+    const green = (t: number) => { const px = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", out, "-frames:v", "1", "-vf", "crop=300:60:170:6,format=rgb24", "-f", "rawvideo", "-"]); let n = 0; for (let i = 0; i < px.length; i += 3) if (px[i] < 60 && px[i + 1] > 180 && px[i + 2] < 60) n++; return n; };
+    expect(green(0.5)).toBeGreaterThan(1000);
+    expect(green(1.2)).toBeLessThan(200);
+  }, 60_000);
 
   it("cuts, reframes to 9:16 and burns captions", async () => {
     const words: Word[] = ["This", "is", "a", "caption", "test."].map((text, i) => ({

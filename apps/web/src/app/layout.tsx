@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import { ClerkProvider } from "@clerk/nextjs";
-import { dark } from "@clerk/themes";
 import {
   Anton,
   Archivo_Black,
@@ -8,6 +6,7 @@ import {
   Barlow_Condensed,
   Bebas_Neue,
   Black_Ops_One,
+  Bricolage_Grotesque,
   Bungee,
   Caveat,
   Fredoka,
@@ -33,12 +32,13 @@ import {
   Space_Grotesk,
   Teko,
 } from "next/font/google";
+import { MotionProvider } from "@/components/motion";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { clerkEnabled } from "@/lib/auth-config";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-sans", subsets: ["latin"] });
+const display = Bricolage_Grotesque({ variable: "--font-display", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 // Caption fonts, referenced by BUILT_IN_FONTS in @creatorsync/core/captions/presets.
@@ -76,11 +76,12 @@ const devanagari = Noto_Sans_Devanagari({ subsets: ["devanagari"], preload: fals
 
 export const metadata: Metadata = {
   title: { default: "CreatorSync", template: "%s · CreatorSync" },
-  description: "AI captions, clips and editing for creators.",
+  description: "Edit, caption, clip and dub your videos in one place.",
 };
 
 const fontVars = [
   geistSans,
+  display,
   geistMono,
   inter,
   montserrat,
@@ -115,19 +116,14 @@ const fontVars = [
   .join(" ");
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  const app = (
-    <html lang="en" className={`dark ${fontVars} h-full antialiased`}>
+  return (
+    <html lang="en" className={`${fontVars} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
-        <Toaster position="bottom-right" theme="dark" />
+        <MotionProvider>
+          <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+        </MotionProvider>
+        <Toaster position="bottom-right" theme="light" />
       </body>
     </html>
-  );
-  return clerkEnabled ? (
-    <ClerkProvider appearance={{ theme: dark, variables: { colorPrimary: "oklch(0.66 0.21 293)" } }} signInUrl="/sign-in" signUpUrl="/sign-up">
-      {app}
-    </ClerkProvider>
-  ) : (
-    app
   );
 }

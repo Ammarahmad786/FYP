@@ -368,7 +368,7 @@ function ClipDownload({ request, version }: { request: Parameters<typeof createE
   }
   return (
     <div className="space-y-1.5">
-      {status?.status === "FAILED" && <p className="text-xs break-words text-red-300/90">The clip could not be made{status.error ? `: ${status.error}` : ""}</p>}
+      {status?.status === "FAILED" && <p className="text-xs break-words text-destructive">The clip could not be made{status.error ? `: ${status.error}` : ""}</p>}
       <Button onClick={start} className="w-full sm:w-auto">
         <Clapperboard /> {status ? "Try again" : "Make this clip"}
       </Button>

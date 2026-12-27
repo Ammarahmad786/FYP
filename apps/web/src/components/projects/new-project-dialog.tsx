@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { FileVideo, Loader2, Plus, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
@@ -17,14 +17,26 @@ import {
 } from "@/components/ui/dialog";
 import { refreshMe } from "@/hooks/use-me";
 import { ApiError, uploadFile } from "@/lib/api";
+import { DEFAULT_TEMPLATE } from "@creatorsync/core/templates";
 import { cn } from "@/lib/utils";
+import { TemplatePicker } from "./template-picker";
+
+interface NewProjectDialogProps {
+  base?: "/studio" | "/clipper";
+  label?: string;
+  /** Template to start with. */
+  template?: string;
+  /** What opens the dialog; a button by default. */
+  children?: ReactNode;
+}
 
 /** Uploads a video, then opens it in `base` (the editor, or the Clipper). */
-export function NewProjectDialog({ base = "/studio", label = "New project" }: { base?: "/studio" | "/clipper"; label?: string }) {
+export function NewProjectDialog({ base = "/studio", label = "New project", template: initialTemplate = DEFAULT_TEMPLATE.id, children }: NewProjectDialogProps) {
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const [template, setTemplate] = useState(initialTemplate);
   const router = useRouter();
 
   const start = async () => {
@@ -32,7 +44,7 @@ export function NewProjectDialog({ base = "/studio", label = "New project" }: { 
     abort.current = new AbortController();
     setProgress(0);
     try {
-      const projectId = await uploadFile(file, setProgress, abort.current.signal);
+      const projectId = await uploadFile(file, setProgress, { signal: abort.current.signal, template: base === "/studio" ? template : undefined });
       refreshMe();
       toast.success("Upload complete", { description: "Transcribing and finding clips. This page updates as each step finishes." });
       router.push(`${base}/${projectId}`);
@@ -59,14 +71,16 @@ export function NewProjectDialog({ base = "/studio", label = "New project" }: { 
       }}
     >
       <DialogTrigger asChild>
-        <Button>
-          <Plus /> {label}
-        </Button>
+        {children ?? (
+          <Button className="h-9 px-3.5">
+            <Plus /> {label}
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{label}</DialogTitle>
-          <DialogDescription>Video or audio up to 4 GB. Uploads resume if your connection drops.</DialogDescription>
+          <DialogDescription>Choose a video or sound file. We transcribe it, add captions and find the best moments.</DialogDescription>
         </DialogHeader>
         <label
           onDragOver={(e) => {
@@ -106,6 +120,12 @@ export function NewProjectDialog({ base = "/studio", label = "New project" }: { 
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
         </label>
+        {base === "/studio" && (
+          <fieldset disabled={progress !== null}>
+            <legend className="mb-2 text-xs font-medium text-muted-foreground">Start from</legend>
+            <TemplatePicker value={template} onChange={setTemplate} />
+          </fieldset>
+        )}
         {progress !== null && (
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs text-muted-foreground">
@@ -117,7 +137,7 @@ export function NewProjectDialog({ base = "/studio", label = "New project" }: { 
         )}
         <DialogFooter>
           <Button disabled={!file || progress !== null} onClick={start}>
-            {progress !== null && <Loader2 className="animate-spin" />} Upload & process
+            {progress !== null && <Loader2 className="animate-spin" />} Upload and start
           </Button>
         </DialogFooter>
       </DialogContent>

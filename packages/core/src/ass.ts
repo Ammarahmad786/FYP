@@ -5,6 +5,7 @@
 
 import { estimateLineEm } from "./captions/fit";
 import { buildPages, type CaptionPage } from "./captions/paging";
+import type { TextItem } from "./timeline";
 import type { CaptionStyle, Word } from "./types";
 import { spaceBetween } from "./captions/spacing";
 
@@ -14,9 +15,13 @@ export interface AssOptions {
   /** Font family name as installed for libass (fontsdir). */
   fontName: string;
   watermark?: string | null;
+  /** Titles placed on the timeline, in output time. `fontName` as installed for libass. */
+  texts?: (TextItem & { fontName: string })[];
 }
 
 const HOLD_MS = 400;
+/** Space between a title and the edge of its box, in em. Shared with the preview. */
+export const TEXT_BOX_PADDING_EM = 0.18;
 
 export function toASS(words: Word[], style: CaptionStyle, opts: AssOptions): string {
   const pages = buildPages(words, [], style);
@@ -46,6 +51,7 @@ export function toASS(words: Word[], style: CaptionStyle, opts: AssOptions): str
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
     styleLine("Caption", opts.fontName, size, primary, assColor(style.activeWordColor), outline, back, style, stroke, (shadow?.distance ?? 0) * scale, align, scale),
     styleLine("Watermark", "Inter", Math.round(28 * scale), "&H59FFFFFF", "&H59FFFFFF", "&H80000000", "&H00000000", { ...style, fontWeight: 600, letterSpacing: 0 }, 1.5 * scale, 0, 9, scale),
+    ...(opts.texts ?? []).map((t, i) => textStyle(t, i, scale)),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -77,6 +83,11 @@ export function toASS(words: Word[], style: CaptionStyle, opts: AssOptions): str
       if (end <= start) return;
       events.push(dialogue(start, end, "Caption", pos + withSize(pageText(page, wi, style, boxed, scale))));
     });
+  });
+
+  opts.texts?.forEach((t, i) => {
+    const lines = t.text.split("\n").map(escapeText).join("\\N");
+    events.push(dialogue(t.startMs, t.endMs, `Text${i}`, `{\\an5\\pos(${(t.x * opts.width).toFixed(0)},${(t.y * opts.height).toFixed(0)})}${lines}`, 10 + t.track));
   });
 
   if (opts.watermark) {
@@ -175,8 +186,16 @@ function styleLine(
   return `Style: ${name},${font},${size},${p},${s},${outline},${back},${bold},0,0,0,100,100,${spacing},0,1,${outlineWidth.toFixed(1)},${shadow.toFixed(1)},${align},${Math.round(40 * scale)},${Math.round(40 * scale)},0,-1`;
 }
 
-function dialogue(startMs: number, endMs: number, style: string, text: string): string {
-  return `Dialogue: 0,${assTime(startMs)},${assTime(endMs)},${style},,0,0,0,,${text}`;
+/** One style per title. BorderStyle 3 draws an opaque box in the outline colour; its width is the padding. */
+function textStyle(t: TextItem & { fontName: string }, i: number, scale: number): string {
+  const c = assColor(t.color);
+  const box = t.background ? assColor(t.background) : "&HFF000000";
+  const pad = t.background ? TEXT_BOX_PADDING_EM * t.sizePx * scale : 0;
+  return `Style: Text${i},${t.fontName},${Math.round(t.sizePx * scale)},${c},${c},${box},&HFF000000,-1,0,0,0,100,100,0,0,${t.background ? 3 : 1},${pad.toFixed(1)},0,5,0,0,0,-1`;
+}
+
+function dialogue(startMs: number, endMs: number, style: string, text: string, layer = 0): string {
+  return `Dialogue: ${layer},${assTime(startMs)},${assTime(endMs)},${style},,0,0,0,,${text}`;
 }
 
 /** h:mm:ss.cc (centiseconds). */

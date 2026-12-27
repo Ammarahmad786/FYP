@@ -3,7 +3,7 @@
 Phase 4 makes CreatorSync something real users can pay for and that can be deployed:
 
 - credit-based plans with Stripe subscriptions;
-- Clerk sign-in;
+- sign-in with email or Google, and an administrator;
 - container images for every service;
 - a production layout: Vercel for the web app, one VPS (or Railway) for the backend, Cloudflare R2 for media.
 
@@ -77,29 +77,34 @@ Stripe decides *which plan* a workspace is on; the ledger decides *how many cred
    stripe listen --forward-to localhost:4000/v1/webhooks/stripe
    ```
 
-## Authentication (Clerk)
+## Accounts and sign-in
+
+[Better Auth](https://better-auth.com) runs inside the API (`packages/backend/src/auth.ts`) and keeps users,
+password hashes and sessions in this project's own Postgres. No outside sign-in service is involved.
 
 - **Web.**
-  - `src/proxy.ts` (Next 16 renamed `middleware` to `proxy`) protects every route except sign-in and
-    sign-up.
-  - `ClerkProvider` wraps the app, with the dark theme in the brand colour. The sidebar shows Clerk's
-    `UserButton`.
-  - API calls carry the session token (`Authorization: Bearer`). Server components get it from `auth()`;
-    the browser gets it from `window.Clerk`.
-  - EventSource can't set headers, so the progress stream sends the short-lived token as `?token=`.
+  - The browser talks to `/api/auth/*` on the web app's own address; a route handler passes it to the API.
+    The session is an `HttpOnly` cookie, so page scripts can't read it.
+  - `src/proxy.ts` sends signed-out visitors to `/sign-in`. That is only a convenience: the API checks every
+    request itself.
 - **API** (`apps/api/src/auth.ts`).
-  - Verifies the token: networkless with `CLERK_JWT_KEY`, otherwise through `CLERK_SECRET_KEY`. It also
-    checks the `azp` claim against `WEB_ORIGIN`.
-  - On a user's first request, it fetches their profile once and creates a personal workspace on the Free
-    plan with the welcome allowance.
-- **Local development** needs no Clerk account. Without `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` the web app runs
-  signed out, and `AUTH_MODE=dev` maps every request to the seeded dev user.
-- **Production guard.** The API and workers refuse to start with `NODE_ENV=production` if they find any of
-  these:
-  - `AUTH_MODE=dev`;
-  - local storage;
-  - a default signing secret;
-  - missing Clerk keys.
+  - Reads the session cookie, loads the user and their workspace, and refuses suspended accounts.
+  - Every project, clip, file and export is looked up inside the caller's workspace. Anyone else gets a 404.
+- **Google** appears once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. The redirect URI is
+  `<WEB_ORIGIN>/api/auth/callback/google`.
+- **Password reset** links work once and end every open session. Without `SMTP_URL` the link is printed in the
+  API's log (development) or resets are switched off (production).
+- **Administrator.** `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12 characters or more) create the account on the
+  first start. It has every feature, no subscription and no limits, and can open `/admin` to see people,
+  set plans and suspend accounts. The role can't be granted through the website or the API.
+  - To change its password, use Settings, or change `ADMIN_PASSWORD` and run `npm run admin:reset`.
+  - If the old shared local user (`dev@creatorsync.local`) exists, it becomes the administrator, so its
+    projects are kept.
+- **Without sign-in.** `AUTH_MODE=dev` maps every request to one shared local user.
+- **Production guard.** The API and workers refuse to start with `NODE_ENV=production` and any of:
+  `AUTH_MODE=dev`, local storage, or a default signing secret.
+- **Behind a proxy.** Sign-in attempts are limited per IP address. With the web app on Vercel and the API
+  elsewhere, attempts arrive from Vercel's addresses and share a limit.
 
 ## Other hardening in the API
 
@@ -125,7 +130,7 @@ lockfile changes. Every service runs as a non-root user and has a health check.
 ### Running the whole stack locally
 
 ```bash
-cp .env.example .env            # set SIGNING_SECRET; for a demo without Clerk keep AUTH_MODE=dev
+cp .env.example .env            # set SIGNING_SECRET; ADMIN_EMAIL and ADMIN_PASSWORD
 NODE_ENV=development WEB_ORIGIN=http://localhost:3000 docker compose up --build
 ```
 
@@ -187,7 +192,7 @@ builds the images and pushes them to GHCR.
    - `API_PUBLIC_URL=https://<api-domain>`;
    - `WEB_ORIGIN=https://<vercel-domain>`;
    - the R2 variables;
-   - `CLERK_SECRET_KEY`;
+   - `ADMIN_EMAIL` and `ADMIN_PASSWORD`, plus `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SMTP_URL` and `MAIL_FROM`;
    - the `STRIPE_*` keys;
    - `ANTHROPIC_API_KEY`;
    - optionally `DEEPGRAM_API_KEY`, `HF_TOKEN`, `WHISPER_MODEL`.
@@ -219,8 +224,6 @@ tags or straight from the Dockerfile targets. Add Railway Postgres and Redis, an
    workspace and installs from the repo root.
 2. Set these environment variables:
    - `NEXT_PUBLIC_API_URL=https://<api-domain>`
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-   - `CLERK_SECRET_KEY`
 3. Every push gets a preview URL; `main` deploys to production. Releases:
    - `vercel promote <preview-url>` promotes a checked preview without rebuilding;
    - `vercel rollback` reverts production instantly.
@@ -241,9 +244,12 @@ All variables are in `.env.example`. These are new in Phase 4:
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `AUTH_MODE` | API | `dev` or `clerk` |
-| `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` | API, web | Token verification, first-sign-in profile |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | web | Turns Clerk on in the web app |
+| `AUTH_MODE` | API | `accounts` or `dev` |
+| `AUTH_SECRET` | API | Signs sessions (empty: derived from `SIGNING_SECRET`) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | API | The administrator |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | API | Continue with Google |
+| `SMTP_URL`, `MAIL_FROM` | API | Password-reset emails |
+| `COOKIE_DOMAIN` | API | Only when web and API are on sibling subdomains |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | API | Checkout, portal, webhook verification |
 | `STRIPE_PRICE_PRO`, `STRIPE_PRICE_BUSINESS`, `STRIPE_PRICE_ENTERPRISE` | API | Price id → plan |
 | `S3_PUBLIC_ENDPOINT` | API, worker | Browser-facing bucket host when it differs from the internal one |
@@ -254,7 +260,7 @@ All variables are in `.env.example`. These are new in Phase 4:
 
 | Check | Result |
 |---|---|
-| Unit and integration tests | 55 passing, plus 1 opt-in test, across 5 packages:<br>• **Credit ledger** against a real Postgres: holds, settlement, idempotency, period rollover, unlimited plans. A concurrency test sends 10 parallel 10-minute uploads at a 60-minute balance; exactly 6 succeed.<br>• **Stripe:** signed and tampered webhooks; checkout → `invoice.paid` → redelivery; cancel → Free.<br>• **Clerk:** RS256 tokens from a local key pair — valid, expired, wrong origin and forged.<br>• **S3 driver** against RustFS: presigned multipart, CORS preflight, exposed `ETag`, ranged GET. Opt-in. |
+| Unit and integration tests | 55 passing, plus 1 opt-in test, across 5 packages:<br>• **Credit ledger** against a real Postgres: holds, settlement, idempotency, period rollover, unlimited plans. A concurrency test sends 10 parallel 10-minute uploads at a 60-minute balance; exactly 6 succeed.<br>• **Stripe:** signed and tampered webhooks; checkout → `invoice.paid` → redelivery; cancel → Free.<br>• **S3 driver** against RustFS: presigned multipart, CORS preflight, exposed `ETag`, ranged GET. Opt-in. |
 | Typecheck / lint / build | All workspaces |
 | Credits in the browser | 1. A 2-hour upload against a 60-minute balance got **402** before any bytes were sent.<br>2. A real upload from the dialog: the browser measured 50.6 s, the API held 51 s, and the worker settled exactly 51 s at probe.<br>3. The billing page and sidebar meter show 0.8 of 60 min, with the ledger history. |
 | Docker | All 5 images build on Colima (arm64). `docker compose up` brings 7 services up healthy and the migrate job exits 0. |
@@ -266,14 +272,11 @@ All variables are in `.env.example`. These are new in Phase 4:
 - **AWS SDK checksums.** Recent AWS SDK v3 versions put a CRC32 checksum *of an empty body* into presigned
   part URLs, so every real browser upload failed with `BadDigest`. This would have hit R2 and S3 in
   production too. Fixed with `requestChecksumCalculation: "WHEN_REQUIRED"`.
-- **Clerk `verifyToken`.** The exported function returns the claims directly and *throws* on an invalid
-  token; the `{ data, errors }` shape belongs to an internal function. The first version therefore rejected
-  valid tokens, and an expired token would have caused a 500 instead of a 401.
 - **Server-side API URL.** Inside Docker the web server called `localhost:4000`, which is itself, and
   `fetchProject` reported the network error as "not found". It now uses `API_INTERNAL_URL`, and only a real
   404 shows the not-found page.
-- **Next 16 prerendering.** With `cacheComponents` on, Clerk's sign-in and sign-up forms need a `<Suspense>`
-  boundary to prerender.
+- **Next 16 prerendering.** With `cacheComponents` on, pages that read the session or the address need a
+  `<Suspense>` boundary to prerender.
 - **Base images.** MinIO's images are gone from Docker Hub, so local storage uses RustFS. A stalled GHCR blob
   download broke the `uv` base image, so the ML image installs `uv` from PyPI instead.
 
@@ -281,8 +284,8 @@ All variables are in `.env.example`. These are new in Phase 4:
 
 - **No live deploy.** Nothing was deployed to Vercel, a VPS or R2; that needs your accounts and DNS. The
   configs are validated, and the same images ran the full flow locally.
-- **No live Clerk or Stripe.** Neither ran against a real account. Their code paths are covered by
-  networkless tests; real sign-in and a test-mode checkout need your keys.
+- **No live Google, Stripe or email.** None ran against a real account; they need your keys. Email sign-up,
+  log-in, reset and the plan rules are tested against a real database.
 - **Image size.** The `api`, `worker` and `source` images carry the whole workspace's dependencies (2.5–3.4
   GB). Pruning per service (`npm ci --workspace` plus `tsc` output) would shrink them substantially.
 - **Fixed plan prices.** Plan prices live in code (`plans.ts`) as well as in Stripe; changing a price means

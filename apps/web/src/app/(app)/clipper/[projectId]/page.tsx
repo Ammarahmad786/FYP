@@ -1,10 +1,9 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { ClipperView } from "@/components/clipper/clipper-view";
 import { ProcessingView } from "@/components/studio/processing-view";
-import { fetchProject } from "@/lib/api";
+import { loadProject } from "@/lib/load-project";
 
 type Props = PageProps<"/clipper/[projectId]">;
 
@@ -26,8 +25,7 @@ export default function ClipperProjectPage(props: Props) {
 
 async function ClipperLoader({ params }: Pick<Props, "params">) {
   const { projectId } = await params;
-  const project = await fetchProject(projectId);
-  if (!project) notFound();
+  const project = await loadProject(projectId, `/clipper/${projectId}`);
   if (project.status !== "READY") return <ProcessingView project={project} />;
   return <ClipperView project={project} />;
 }

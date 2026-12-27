@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildPages, pageAt } from "@creatorsync/core/captions/paging";
-import { getProject } from "../mock/projects";
 import { buildCues, formatTimestamp, toJSON, toSRT, toVTT } from "@creatorsync/core/subtitles";
 import type { Word } from "@creatorsync/core/types";
 
@@ -58,17 +57,5 @@ describe("caption paging", () => {
     expect(pageAt(pages, 400)?.words[0].text).toBe("Hello");
     expect(pageAt(pages, 1300)?.words[0].text).toBe("world."); // held after the last word
     expect(pageAt(pages, 1600)?.words[0].text).toBe("Bye");
-  });
-});
-
-describe("mock projects", () => {
-  it("produce monotonic word timings and resolvable clips", () => {
-    const p = getProject("creator-lab-42")!;
-    expect(p.words.length).toBeGreaterThan(150);
-    for (let i = 1; i < p.words.length; i++) expect(p.words[i].startMs).toBeGreaterThanOrEqual(p.words[i - 1].endMs);
-    expect(p.clips[0].viralScore).toBe(92);
-    for (const c of p.clips) expect(c.endMs).toBeGreaterThan(c.startMs);
-    expect(p.words.some((x) => x.isFiller)).toBe(true);
-    expect(getProject("founder-friday-pricing")!.clips).toHaveLength(2);
   });
 });

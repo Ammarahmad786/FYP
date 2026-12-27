@@ -8,8 +8,8 @@ import type { Range } from "@creatorsync/core/types";
 
 export interface FfmpegPlanInput {
   input: string;
-  /** Source ranges to keep, in order. */
-  keep: Range[];
+  /** Source ranges to keep, in order. `volume` 1 = as recorded. */
+  keep: (Range & { volume?: number })[];
   hasAudio: boolean;
   hasVideo: boolean;
   source: { width: number; height: number };
@@ -18,11 +18,33 @@ export interface FfmpegPlanInput {
   keyframes: Keyframe[] | null;
   /** Multi-speaker layout: where each panel sits in the output and which source region it shows. */
   panels?: RenderPanel[];
+  /** Pictures and videos on top of the picture, lowest lane first. Times are output time. */
+  overlays?: RenderOverlay[];
+  /** Extra sound mixed under the source audio. */
+  sounds?: RenderSound[];
   /** ASS file name relative to the working directory. */
   subtitles?: string;
   fontsDir?: string;
   mode: "video" | "audio";
   outFile: string;
+}
+
+/** A sound placed on the output timeline, starting `trimMs` into its file. */
+export interface RenderSound extends Range {
+  file: string;
+  trimMs: number;
+  volume: number;
+}
+
+export interface RenderOverlay extends RenderSound {
+  media: "video" | "image";
+  hasAudio: boolean;
+  full: boolean;
+  /** Centre and width as shares of the frame. */
+  x: number;
+  y: number;
+  w: number;
+  opacity: number;
 }
 
 export interface RenderPanel {
@@ -49,12 +71,29 @@ export function buildFfmpegPlan(p: FfmpegPlanInput): FfmpegPlan {
   });
 
   const withVideo = p.mode === "video" && p.hasVideo;
+  const totalMs = p.keep.reduce((sum, k) => sum + k.endMs - k.startMs, 0);
+  let input = n;
+  const overlays = withVideo ? (p.overlays ?? []).map((o) => ({ ...o, index: input++ })) : [];
+  for (const o of overlays) {
+    if (o.media === "image") args.push("-loop", "1", "-framerate", String(p.output.fps), "-t", sec(o.endMs - o.startMs), "-i", o.file);
+    else args.push("-ss", sec(o.trimMs), "-t", sec(o.endMs - o.startMs), "-i", o.file);
+  }
+  // An audio-only export still carries the sound of video overlays.
+  const audible = (s: RenderSound) => s.volume > 0;
+  const sounds = [
+    ...overlays.filter((o) => o.hasAudio && audible(o)),
+    ...[...(withVideo ? [] : (p.overlays ?? []).filter((o) => o.hasAudio)), ...(p.sounds ?? [])].filter(audible).map((s) => {
+      args.push("-ss", sec(s.trimMs), "-t", sec(s.endMs - s.startMs), "-i", s.file);
+      return { ...s, index: input++ };
+    }),
+  ];
+  const hasSound = p.hasAudio || sounds.length > 0;
   p.keep.forEach((k, i) => {
     const d = (k.endMs - k.startMs) / 1000;
     if (withVideo) parts.push(`[${i}:v]setpts=PTS-STARTPTS,fps=${p.output.fps}[v${i}]`);
     if (p.hasAudio) {
       parts.push(
-        `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,afade=t=in:d=${FADE_S},afade=t=out:st=${Math.max(0, d - FADE_S).toFixed(3)}:d=${FADE_S}[a${i}]`,
+        `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,volume=${(k.volume ?? 1).toFixed(3)},afade=t=in:d=${FADE_S},afade=t=out:st=${Math.max(0, d - FADE_S).toFixed(3)}:d=${FADE_S}[a${i}]`,
       );
     }
   });
@@ -84,24 +123,46 @@ export function buildFfmpegPlan(p: FfmpegPlanInput): FfmpegPlan {
         parts.push(`[s${i}]crop=w=${cw}:h=${ch}:x=${cx}:y=${cy},scale=${boxes[i].w}:${boxes[i].h}:flags=lanczos,setsar=1[p${i}]`);
       });
       const layout = boxes.map((b) => `${b.x}_${b.y}`).join("|");
-      parts.push(`${p.panels.map((_, i) => `[p${i}]`).join("")}xstack=inputs=${n}:layout=${layout}:fill=black,format=yuv420p${subs}[vout]`);
+      parts.push(`${p.panels.map((_, i) => `[p${i}]`).join("")}xstack=inputs=${n}:layout=${layout}:fill=black,format=yuv420p[base]`);
     } else {
       const crop = cropFilter(p.source, p.output, p.keyframes ?? [{ tMs: 0, cx: 0.5 }]);
-      parts.push(`[vc]${crop}${crop ? "," : ""}scale=${W}:${H}:flags=lanczos,setsar=1,format=yuv420p${subs}[vout]`);
+      parts.push(`[vc]${crop}${crop ? "," : ""}scale=${W}:${H}:flags=lanczos,setsar=1,format=yuv420p[base]`);
     }
+    // Captions and titles go over the overlays, so they are burned in last.
+    let below = "base";
+    overlays.forEach((o, i) => {
+      const at = sec(o.startMs);
+      const size = o.full ? `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}` : `scale=${even(W * o.w)}:-2:flags=lanczos`;
+      parts.push(`[${o.index}:v]setpts=PTS-STARTPTS,fps=${p.output.fps},${size},setsar=1,format=yuva420p,colorchannelmixer=aa=${o.opacity.toFixed(3)},setpts=PTS+${at}/TB[o${i}]`);
+      const pos = o.full ? "x=0:y=0" : `x=${(W * o.x).toFixed(0)}-w/2:y=${(H * o.y).toFixed(0)}-h/2`;
+      parts.push(`[${below}][o${i}]overlay=${pos}:eof_action=pass:enable='between(t,${at},${sec(o.endMs)})'[l${i}]`);
+      below = `l${i}`;
+    });
+    parts.push(`[${below}]format=yuv420p${subs}[vout]`);
+  }
+
+  if (sounds.length) {
+    const stereo = "aresample=48000,aformat=channel_layouts=stereo";
+    // A silent bed as long as the video keeps sounds in place when the source has no audio of its own.
+    parts.push(p.hasAudio ? `[ac]${stereo}[bed]` : `anullsrc=r=48000:cl=stereo,atrim=duration=${sec(totalMs)}[bed]`);
+    sounds.forEach((s, i) => {
+      const d = (s.endMs - s.startMs) / 1000;
+      parts.push(`[${s.index}:a]asetpts=PTS-STARTPTS,${stereo},volume=${s.volume.toFixed(3)},afade=t=in:d=${FADE_S},afade=t=out:st=${Math.max(0, d - FADE_S).toFixed(3)}:d=${FADE_S},adelay=${Math.round(s.startMs)}:all=1[x${i}]`);
+    });
+    parts.push(`[bed]${sounds.map((_, i) => `[x${i}]`).join("")}amix=inputs=${sounds.length + 1}:duration=first:normalize=0,alimiter=limit=0.97:level=0[aout]`);
   }
 
   const filterGraph = parts.join(";\n");
   const out: string[] = [];
   if (withVideo) out.push("-map", "[vout]");
-  if (p.hasAudio) out.push("-map", "[ac]");
+  if (hasSound) out.push("-map", sounds.length ? "[aout]" : "[ac]");
 
   if (p.mode === "audio") {
     const wav = p.outFile.endsWith(".wav");
     out.push(...(wav ? ["-c:a", "pcm_s16le"] : ["-c:a", "libmp3lame", "-b:a", "192k"]));
   } else {
     out.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", String(p.output.fps));
-    if (p.hasAudio) out.push("-c:a", "aac", "-b:a", "160k");
+    if (hasSound) out.push("-c:a", "aac", "-b:a", "160k");
     out.push("-movflags", "+faststart");
   }
   return { args: [...args, "-/filter_complex", "graph.txt", ...out, p.outFile], filterGraph };

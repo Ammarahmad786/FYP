@@ -6,16 +6,12 @@ import {
   Check,
   Copy,
   Film,
-  ImageIcon,
   Languages,
   Palette,
   Play,
   Search,
   Sparkles,
   Type,
-  Upload,
-  WandSparkles,
-  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -28,26 +24,28 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CAPTION_CATEGORIES, CAPTION_LIBRARY, fontCss, type CaptionCategory } from "@creatorsync/core/captions/presets";
+import { CAPTION_CATEGORIES, CAPTION_LIBRARY, BUILT_IN_FONTS, fontCss, type CaptionCategory } from "@creatorsync/core/captions/presets";
 import { estimateLineEm } from "@creatorsync/core/captions/fit";
 import { DUB_LANGUAGES, dubLanguage } from "@creatorsync/core/dub";
 import { useElementSize } from "@/hooks/use-element-size";
+import { useMe } from "@/hooks/use-me";
 import { ApiError, dubProject } from "@/lib/api";
-import { useEditor, useEditorStore } from "@/lib/editor/context";
+import { useEditor } from "@/lib/editor/context";
 import type { LeftTab } from "@/lib/editor/store";
 import { formatClock, formatDuration } from "@/lib/format";
-import { STOCK_LIBRARY } from "@/lib/mock/stock";
 import { ASPECT_RATIOS, type Clip, type Word } from "@creatorsync/core/types";
 import { ScoreRing } from "@/components/score-ring";
 import { cn } from "@/lib/utils";
 import { CaptionText } from "@creatorsync/core/captions/renderer";
+import { MediaPanel } from "./left/media-panel";
+import { TextPanel } from "./left/text-panel";
 
 const TABS: { id: LeftTab; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: "media", label: "Media", icon: Film },
+  { id: "text", label: "Text", icon: Type },
   { id: "captions", label: "Captions", icon: Captions },
   { id: "clips", label: "AI Clips", icon: Sparkles },
   { id: "translate", label: "Translate", icon: Languages },
-  { id: "broll", label: "B-roll", icon: ImageIcon },
   { id: "brand", label: "Brand", icon: Palette },
 ];
 
@@ -79,92 +77,14 @@ export function LeftPanel() {
         <ScrollArea className="min-h-0 flex-1">
           <div className="p-3">
             {tab === "media" && <MediaPanel />}
+            {tab === "text" && <TextPanel />}
             {tab === "captions" && <CaptionPresetsPanel />}
             {tab === "clips" && <ClipsPanel />}
             {tab === "translate" && <TranslatePanel />}
-            {tab === "broll" && <BrollPanel />}
             {tab === "brand" && <BrandPanel />}
           </div>
         </ScrollArea>
       </div>
-    </div>
-  );
-}
-
-// ───────────────────────── Media ─────────────────────────
-
-function MediaPanel() {
-  const project = useEditor((s) => s.project);
-  const sourceUrl = useEditor((s) => s.sourceUrl);
-  const sourceName = useEditor((s) => s.sourceName);
-  const setSource = useEditor((s) => s.setSource);
-
-  return (
-    <div className="space-y-5">
-      <section className="overflow-hidden rounded-lg border">
-        <div className="aspect-video bg-[linear-gradient(135deg,#312e81,#831843)]" />
-        <div className="space-y-1 p-2.5">
-          <div className="truncate text-sm font-medium">{sourceName}</div>
-          <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
-            <Badge variant="outline">{formatDuration(project.durationMs)}</Badge>
-            <Badge variant="outline">{project.language.toUpperCase()}</Badge>
-            <Badge variant="outline">{project.speakers.length} speakers</Badge>
-            {sourceUrl && <Badge className="bg-emerald-500/20 text-emerald-300">Local preview</Badge>}
-          </div>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <Label asChild>
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed p-3 text-xs hover:border-primary/60 hover:bg-muted/40">
-            <Upload className="size-4" /> Preview a local video
-            <input
-              type="file"
-              accept="video/*"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) setSource(URL.createObjectURL(f), f.name);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </Label>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Plays in the browser only; nothing is uploaded. The sample transcript stays in place until the Phase 3 ingest pipeline is connected.
-        </p>
-        {sourceUrl && (
-          <Button variant="ghost" size="xs" onClick={() => setSource(null)}>
-            <X /> Back to placeholder footage
-          </Button>
-        )}
-      </section>
-
-      <section>
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">Processed assets</h3>
-        <ul className="space-y-1.5">
-          {project.derivedAssets.map((a) => (
-            <li key={a.kind} className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs">
-              <Check className="size-3.5 text-emerald-400" />
-              <span className="font-medium">{a.label}</span>
-              <span className="ml-auto truncate text-muted-foreground">{a.detail}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section>
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">Speakers (diarization)</h3>
-        <ul className="space-y-1.5">
-          {project.speakers.map((s) => (
-            <li key={s.label} className="flex items-center gap-2 text-xs">
-              <span className="size-2.5 rounded-full" style={{ background: s.color }} />
-              {s.displayName}
-              <span className="ml-auto font-mono text-muted-foreground">{s.label}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }
@@ -189,8 +109,7 @@ const SAMPLE_TEXT = SAMPLE.map((w) => w.text);
 const THUMB_SCALE = 0.26;
 
 function CaptionPresetsPanel() {
-  const style = useEditor((s) => s.style);
-  const fonts = useEditor((s) => s.fonts);
+  const style = useEditor((s) => s.doc.style);
   const applyPreset = useEditor((s) => s.applyPreset);
   const updateStyle = useEditor((s) => s.updateStyle);
   const setRightTab = useEditor((s) => s.setRightTab);
@@ -275,8 +194,8 @@ function CaptionPresetsPanel() {
                 selected ? "border-primary ring-1 ring-primary" : "hover:border-primary/50",
               )}
             >
-              <div className="grid h-20 place-items-center overflow-hidden bg-[linear-gradient(135deg,#27272a,#09090b)] px-1">
-                <CaptionText lines={[SAMPLE]} activeIndex={1} style={sample} fontFamily={fontCss(fonts, sample.fontFamily)} scale={fitScale} />
+              <div className="grid h-20 place-items-center overflow-hidden bg-[linear-gradient(135deg,#2a2413,#0f0d08)] px-1">
+                <CaptionText lines={[SAMPLE]} activeIndex={1} style={sample} fontFamily={fontCss(BUILT_IN_FONTS, sample.fontFamily)} scale={fitScale} />
               </div>
               <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-xs">
                 <span className="truncate">{entry.name}</span>
@@ -299,7 +218,7 @@ function ClipsPanel() {
   const clips = useEditor((s) => s.project.clips);
   const activeClipId = useEditor((s) => s.activeClipId);
   const setActiveClip = useEditor((s) => s.setActiveClip);
-  const play = useEditor((s) => s.play);
+  const play = useEditor((s) => s.playSource);
 
   return (
     <div className="space-y-3">
@@ -400,10 +319,6 @@ function TranslatePanel() {
 
   const dubOf = project.dubOf;
   const dubLang = dubOf ? dubLanguage(dubOf.language) : null;
-  if (!dubOf && !project.status) {
-    return <p className="text-xs text-muted-foreground">Upload a video to translate it. The bundled sample project can&apos;t be dubbed.</p>;
-  }
-
   const start = async () => {
     setBusy(true);
     try {
@@ -484,164 +399,52 @@ function TranslatePanel() {
       )}
       <p className="text-[10px] leading-relaxed text-muted-foreground/80">
         Runs on open-source models on your own server: Whisper (transcription), NLLB-200 (translation), Piper and MMS-TTS (speech),
-        OpenVoice (each speaker&apos;s own voice) and Wav2Lip (lip sync). NLLB, MMS and Wav2Lip allow non-commercial use only.
+        OpenVoice (each speaker&apos;s own voice) and MuseTalk or Wav2Lip (lip sync). NLLB, MMS and Wav2Lip allow non-commercial use only.
       </p>
     </div>
   );
 }
 
-// ───────────────────────── B-roll ─────────────────────────
-
-function BrollPanel() {
-  const [query, setQuery] = useState("");
-  const store = useEditorStore(); // playhead read on click, so this panel doesn't re-render every frame
-  const overlays = useEditor((s) => s.overlays);
-  const addOverlay = useEditor((s) => s.addOverlay);
-  const removeOverlay = useEditor((s) => s.removeOverlay);
-  const autoBroll = useEditor((s) => s.autoBroll);
-
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? STOCK_LIBRARY.filter((s) => s.label.toLowerCase().includes(q) || s.tags.some((tag) => tag.includes(q))) : STOCK_LIBRARY;
-  }, [query]);
-  const placed = overlays.filter((o) => o.type === "BROLL");
-
-  return (
-    <div className="space-y-4">
-      <Button
-        className="w-full"
-        onClick={() => {
-          const n = autoBroll();
-          toast.success(n ? `Placed ${n} B-roll shots on key moments` : "No matching key moments found");
-        }}
-      >
-        <WandSparkles /> Auto B-roll from transcript
-      </Button>
-
-      <div className="relative">
-        <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search stock footage" className="pl-8" />
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        {results.map((s) => (
-          <button
-            key={s.id}
-            onClick={() => {
-              const t = store.getState().currentTimeMs;
-              addOverlay({ type: "BROLL", origin: "MANUAL", label: s.label, gradient: s.gradient, startMs: t, endMs: t + s.durationMs });
-              toast.success(`Added “${s.label}” at ${formatClock(t)}`);
-            }}
-            className="group relative aspect-video overflow-hidden rounded-md text-left"
-            style={{ backgroundImage: `linear-gradient(135deg, ${s.gradient[0]}, ${s.gradient[1]})` }}
-          >
-            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-1.5 text-[11px] text-white">{s.label}</span>
-            <span className="absolute inset-0 grid place-items-center bg-black/40 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">
-              Insert at playhead
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {placed.length > 0 && (
-        <section>
-          <h3 className="mb-2 text-xs font-medium text-muted-foreground">On timeline ({placed.length})</h3>
-          <ul className="space-y-1">
-            {placed.map((o) => (
-              <li key={o.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs">
-                <span className="size-3 rounded-sm" style={{ backgroundImage: `linear-gradient(135deg, ${o.gradient?.[0]}, ${o.gradient?.[1]})` }} />
-                {o.label}
-                {o.origin === "AI" && <Badge variant="secondary" className="text-[9px]">AI</Badge>}
-                <span className="ml-auto font-mono text-muted-foreground">{formatClock(o.startMs)}</span>
-                <button onClick={() => removeOverlay(o.id)} aria-label={`Remove ${o.label}`} className="text-muted-foreground hover:text-foreground">
-                  <X className="size-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
-  );
-}
-
-// ───────────────────────── Brand kit ─────────────────────────
+// ───────────────────────── Brand ─────────────────────────
 
 function BrandPanel() {
   const kit = useEditor((s) => s.project.brandKit);
-  const watermark = useEditor((s) => s.watermark);
+  const watermark = useEditor((s) => s.doc.watermark);
   const setWatermark = useEditor((s) => s.setWatermark);
   const updateStyle = useEditor((s) => s.updateStyle);
-  const addFont = useEditor((s) => s.addFont);
-  const customFonts = useEditor((s) => s.fonts.filter((f) => f.custom).length);
-
-  const loadFont = async (file: File) => {
-    const family = file.name.replace(/\.(ttf|otf|woff2?)$/i, "").replace(/[^\w -]/g, "");
-    try {
-      const face = new FontFace(family, await file.arrayBuffer());
-      await face.load();
-      document.fonts.add(face);
-      addFont({ id: family, label: family, css: `"${family}", sans-serif`, custom: true });
-      updateStyle({ fontFamily: family });
-      toast.success(`Font “${family}” loaded and applied to captions`);
-    } catch {
-      toast.error("That file isn't a font the browser can read");
-    }
-  };
-
-  const swatches = [
-    { label: "Primary", color: kit.primaryColor },
-    { label: "Secondary", color: kit.secondaryColor },
-    { label: "Accent", color: kit.accentColor },
-  ];
+  const required = useMe()?.usage.watermarkRequired;
 
   return (
     <div className="space-y-5">
-      <section className="rounded-lg border p-3">
-        <div className="text-sm font-medium">{kit.name}</div>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">Click a colour to use it for the highlighted caption word.</p>
+      <section className="rounded-xl border p-3">
+        <div className="text-sm font-medium">Highlight colour</div>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">Click a colour to use it for the spoken word in captions.</p>
         <div className="mt-3 flex gap-2">
-          {swatches.map((s) => (
-            <button key={s.label} onClick={() => updateStyle({ activeWordColor: s.color })} className="flex-1 text-center text-[10px] text-muted-foreground">
-              <span className="mb-1 block h-9 rounded-md ring-1 ring-white/10" style={{ background: s.color }} />
-              {s.label}
-            </button>
+          {[kit.primaryColor, kit.secondaryColor, kit.accentColor].map((color) => (
+            <button key={color} onClick={() => updateStyle({ activeWordColor: color })} aria-label={`Use ${color}`} className="h-9 flex-1 rounded-md ring-1 ring-white/10 transition hover:scale-105" style={{ background: color }} />
           ))}
         </div>
       </section>
-
-      <section className="flex items-center justify-between rounded-lg border p-3">
+      <section className="flex items-center justify-between gap-3 rounded-xl border p-3">
         <div>
           <Label htmlFor="watermark" className="text-sm">
             Watermark
           </Label>
-          <p className="text-[11px] text-muted-foreground">{kit.watermarkText} · bottom right</p>
+          <p className="text-[11px] text-muted-foreground">
+            {required ? (
+              <>
+                Free videos carry a small CreatorSync mark.{" "}
+                <Link href="/billing" className="underline">
+                  Upgrade
+                </Link>{" "}
+                to remove it.
+              </>
+            ) : (
+              <>“{kit.watermarkText}” in the top right corner. Rename it in Settings.</>
+            )}
+          </p>
         </div>
-        <Switch id="watermark" checked={watermark} onCheckedChange={setWatermark} />
-      </section>
-
-      <section className="space-y-2">
-        <h3 className="text-xs font-medium text-muted-foreground">Custom fonts</h3>
-        <Label asChild>
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed p-3 text-xs hover:border-primary/60 hover:bg-muted/40">
-            <Upload className="size-4" /> Upload .ttf, .otf or .woff2
-            <input
-              type="file"
-              accept=".ttf,.otf,.woff,.woff2"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) loadFont(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </Label>
-        {customFonts > 0 && <p className="text-[11px] text-muted-foreground">{customFonts} custom font(s) available in Style → Font.</p>}
-      </section>
-
-      <section className="rounded-lg border border-dashed p-3 text-[11px] text-muted-foreground">
-        Logo, intro and outro bumpers are saved to the brand kit once storage is connected (Phase 3).
+        <Switch id="watermark" checked={required || watermark} disabled={required} onCheckedChange={setWatermark} />
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
@@ -7,6 +8,8 @@ import { ZodError } from "zod";
 import { env } from "@creatorsync/backend/config";
 import { S3Storage, storage } from "@creatorsync/backend/storage";
 import { prisma } from "@creatorsync/db";
+import { adminRoutes } from "./routes/admin";
+import { authRoutes } from "./routes/auth";
 import { billingRoutes } from "./routes/billing";
 import { eventRoutes } from "./routes/events";
 import { exportRoutes } from "./routes/exports";
@@ -14,9 +17,15 @@ import { projectRoutes } from "./routes/projects";
 import { storageRoutes } from "./routes/storage";
 import { uploadRoutes } from "./routes/uploads";
 
+/** A stable, non-reversible id for the signed-in session, so people behind one IP don't share a limit. */
+function sessionKey(cookie: string | undefined): string | null {
+  const token = cookie?.match(/creatorsync\.session_token=([^;]+)/)?.[1];
+  return token ? createHash("sha256").update(token).digest("base64url").slice(0, 24) : null;
+}
+
 export async function buildApp() {
   const e = env();
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] }, trustProxy: true });
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization", "req.headers.cookie"] }, trustProxy: "loopback, linklocal, uniquelocal" });
   const redis = new Redis(e.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true });
 
   const store = storage();
@@ -25,8 +34,9 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: "cross-origin" } });
   await app.register(cors, {
     origin: e.WEB_ORIGIN.split(","),
+    credentials: true,
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["content-type", "authorization", "x-workspace-id", "range"],
+    allowedHeaders: ["content-type", "x-workspace-id", "range"],
     exposedHeaders: ["ETag", "Content-Range"],
   });
   // Per-user (or per-IP) limits, shared across API replicas through Redis. Storage part uploads
@@ -35,15 +45,17 @@ export async function buildApp() {
     max: 300,
     timeWindow: "1 minute",
     redis,
-    keyGenerator: (req) => req.headers.authorization?.slice(-32) ?? req.ip,
+    keyGenerator: (req) => (req.url.startsWith("/api/auth/") ? null : sessionKey(req.headers.cookie)) ?? req.ip,
     allowList: (req) => req.url.startsWith("/v1/storage/") || req.url.startsWith("/v1/webhooks/") || req.url.startsWith("/healthz"),
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number; neededSeconds?: number; availableSeconds?: number }, req, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: "Invalid request", issues: err.issues });
     const status = err.statusCode ?? 500;
-    if (status >= 500) req.log.error(err);
-    const body: Record<string, unknown> = { error: status >= 500 ? "Internal server error" : err.message };
+    // 503 is our own "not set up here" message; any other 5xx may hold internals.
+    const hidden = status >= 500 && status !== 503;
+    if (hidden) req.log.error(err);
+    const body: Record<string, unknown> = { error: hidden ? "Internal server error" : err.message };
     if (err.neededSeconds !== undefined) Object.assign(body, { neededSeconds: err.neededSeconds, availableSeconds: err.availableSeconds });
     return reply.code(status).send(body);
   });
@@ -61,6 +73,8 @@ export async function buildApp() {
     }
   });
 
+  await app.register(authRoutes);
+  await app.register(adminRoutes);
   await app.register(storageRoutes);
   await app.register(uploadRoutes);
   await app.register(projectRoutes);

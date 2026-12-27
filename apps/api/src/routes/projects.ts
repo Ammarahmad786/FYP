@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getUsage } from "@creatorsync/backend/credits";
+import { editorDocSchema } from "@creatorsync/backend/exports";
 import { enqueueDub, enqueueFindClips, enqueueIngest, STEPS, type StepName } from "@creatorsync/backend/queues";
 import { sourceKey, storage } from "@creatorsync/backend/storage";
 import { DUB_SOURCE_LANGUAGES, dubLanguage } from "@creatorsync/core/dub";
 import { PLAN_ORDER } from "@creatorsync/core/plans";
+import { initialDoc } from "@creatorsync/core/templates";
+import type { EditorDoc } from "@creatorsync/core/timeline";
 import type { Clip, ClipLayout, DerivedAsset, ProjectData, ProjectSummary, ScoreBreakdown } from "@creatorsync/core/types";
 import { prisma, type MediaFile, type MediaKind } from "@creatorsync/db";
 import { authenticate, requireRole } from "../auth";
-import { httpError } from "./uploads";
+import { ASSET_KINDS, httpError, toAsset } from "./uploads";
 
 const GRADIENTS: [string, string][] = [
   ["#7c3aed", "#db2777"],
@@ -59,7 +62,8 @@ export async function projectRoutes(app: FastifyInstance) {
     if (!source) throw httpError(409, "Project has no media yet");
 
     const transcript = await prisma.transcript.findFirst({ where: { mediaFileId: source.id, isPrimary: true }, orderBy: { version: "desc" } });
-    const [words, speakers, clips, derived, jobs, dubOf, dubs] = await Promise.all([
+    const [workspace, words, speakers, clips, derived, jobs, dubOf, dubs, assets] = await Promise.all([
+      prisma.workspace.findUniqueOrThrow({ where: { id: project.workspaceId }, select: { name: true } }),
       transcript
         ? prisma.transcriptWord.findMany({ where: { transcriptId: transcript.id }, orderBy: { index: "asc" }, include: { segment: { select: { speaker: { select: { label: true } } } } } })
         : [],
@@ -69,6 +73,7 @@ export async function projectRoutes(app: FastifyInstance) {
       prisma.processingJob.findMany({ where: { projectId: project.id, type: { not: "RENDER" } }, orderBy: { queuedAt: "desc" }, take: 12 }),
       project.dubOfId ? prisma.project.findUnique({ where: { id: project.dubOfId }, select: { id: true, name: true } }) : null,
       prisma.project.findMany({ where: { dubOfId: project.id, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { id: true, dubLanguage: true, status: true, createdAt: true } }),
+      prisma.mediaFile.findMany({ where: { projectId: project.id, kind: { in: ASSET_KINDS }, status: "READY", deletedAt: null }, orderBy: { createdAt: "desc" } }),
     ]);
 
     const store = storage();
@@ -111,7 +116,7 @@ export async function projectRoutes(app: FastifyInstance) {
         }),
       ),
       derivedAssets: describeAssets(source, derived),
-      brandKit: { id: "default", name: "Default", primaryColor: "#a78bfa", secondaryColor: "#22d3ee", accentColor: "#facc15", watermarkText: "" },
+      brandKit: { id: "default", name: workspace.name, primaryColor: "#F5B700", secondaryColor: "#FF7A1A", accentColor: "#22D3EE", watermarkText: workspace.name },
       status: project.status,
       media: {
         sourceUrl: await url(source),
@@ -121,9 +126,38 @@ export async function projectRoutes(app: FastifyInstance) {
       },
       jobs: jobs.map((j) => ({ id: j.id, step: (j.input as { step?: StepName }).step ?? null, status: j.status, progress: j.progress, error: j.error })),
       dubOf: dubOf && project.dubLanguage ? { id: dubOf.id, name: dubOf.name, language: project.dubLanguage } : null,
+      // A project that was never edited starts from its template (or the default look).
+      editor: { doc: savedDoc(project.editorState) ?? (source.durationMs ? initialDoc(source.durationMs, (project.editorSettings as { template?: string }).template) : null), revision: project.editorRevision },
+      assets: await Promise.all(assets.map(toAsset)),
       dubs: dubs.map((d) => ({ projectId: d.id, language: d.dubLanguage ?? "", status: d.status, createdAt: d.createdAt.toISOString() })),
     };
     return data;
+  });
+
+  // Autosave. The revision the editor started from must still be current, so an old tab can't
+  // overwrite newer work.
+  app.put<{ Params: { id: string } }>("/v1/projects/:id/editor", { bodyLimit: 4 * 1024 ** 2 }, async (req) => {
+    requireRole(req, "EDITOR");
+    const { doc, revision } = z.object({ doc: editorDocSchema, revision: z.number().int().nonnegative() }).parse(req.body);
+    const project = await ownedProject(req.params.id, req.principal.workspaceId);
+    const saved = await prisma.project.updateMany({ where: { id: project.id, editorRevision: revision }, data: { editorState: doc, editorRevision: { increment: 1 }, aspectRatio: doc.aspectRatio } });
+    if (!saved.count) throw httpError(409, "This project was edited somewhere else. Reload to get the latest version.");
+    return { revision: revision + 1 };
+  });
+
+  app.patch<{ Params: { id: string } }>("/v1/projects/:id", async (req) => {
+    requireRole(req, "EDITOR");
+    const { name } = z.object({ name: z.string().trim().min(1).max(120) }).parse(req.body);
+    const project = await ownedProject(req.params.id, req.principal.workspaceId);
+    await prisma.project.update({ where: { id: project.id }, data: { name } });
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>("/v1/projects/:id", async (req, reply) => {
+    requireRole(req, "EDITOR");
+    const project = await ownedProject(req.params.id, req.principal.workspaceId);
+    await prisma.project.update({ where: { id: project.id }, data: { deletedAt: new Date(), status: "ARCHIVED" } });
+    return reply.code(204).send();
   });
 
   app.post<{ Params: { id: string } }>("/v1/projects/:id/process", async (req) => {
@@ -223,6 +257,12 @@ export async function ownedProject(id: string, workspaceId: string) {
   const project = await prisma.project.findFirst({ where: { id, workspaceId, deletedAt: null }, include: { sourceMedia: true } });
   if (!project) throw httpError(404, "Project not found");
   return project;
+}
+
+/** The saved timeline, or null if there is none (or it is from a version this server can't read). */
+function savedDoc(json: unknown): EditorDoc | null {
+  const parsed = json ? editorDocSchema.safeParse(json) : null;
+  return parsed?.success ? parsed.data : null;
 }
 
 /** Average progress of a flow's steps (the parent plus its descendants). */

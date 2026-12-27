@@ -10,7 +10,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
-import { CAPTION_LIBRARY } from "@creatorsync/core/captions/presets";
+import { BUILT_IN_FONTS, CAPTION_LIBRARY, fontCss } from "@creatorsync/core/captions/presets";
 import { useEditor } from "@/lib/editor/context";
 import type { CaptionAnimation, TextAlign } from "@creatorsync/core/types";
 
@@ -26,8 +26,7 @@ const WEIGHTS = [400, 500, 600, 700, 800, 900];
 const DEFAULT_SHADOW = "0 4px 14px rgba(0,0,0,0.75)";
 
 export function StylePanel() {
-  const style = useEditor((s) => s.style);
-  const fonts = useEditor((s) => s.fonts);
+  const style = useEditor((s) => s.doc.style);
   const update = useEditor((s) => s.updateStyle);
   const setLeftTab = useEditor((s) => s.setLeftTab);
 
@@ -52,10 +51,9 @@ export function StylePanel() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {fonts.map((f) => (
+                {BUILT_IN_FONTS.map((f) => (
                   <SelectItem key={f.id} value={f.id}>
-                    <span style={{ fontFamily: f.css }}>{f.label}</span>
-                    {f.custom && <span className="text-[10px] text-muted-foreground">uploaded</span>}
+                    <span style={{ fontFamily: fontCss(BUILT_IN_FONTS, f.id) }}>{f.label}</span>
                   </SelectItem>
                 ))}
               </SelectContent>

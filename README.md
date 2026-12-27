@@ -1,26 +1,27 @@
 # CreatorSync
 
-AI video editor for creators. Upload a long video and get:
+A video editor in the browser that also does the slow parts for creators.
 
-- word-level animated captions;
-- text-based editing;
-- the most viral short clips, scored 0–100;
-- automatic speaker reframing to 9:16;
-- one-click renders.
+- **Timeline editor:** split, trim, move, duplicate and align clips, text, pictures and sound, one at a time
+  or together, with undo and redo. Edits are saved as you work.
+- **Captions** timed to each word, in 365 styles and the right script for the language.
+- **Dubbing** into other languages in a copy of the speaker's voice, with matching lips.
+- **Clipper:** the strongest moments of a long video, scored and ready to post.
+- **Accounts and plans:** email or Google sign-in, Free, Pro and Business plans, and an administrator.
 
 | Doc | Covers |
 |---|---|
 | [Phase 1: Architecture & data model](docs/phase-1-architecture.md) | System design, Prisma schema, queue pipeline |
 | [Phase 2: Frontend & studio editor](docs/phase-2-frontend.md) | Next.js app, editor internals |
 | [Phase 3: AI pipeline & backend](docs/phase-3-backend.md) | Ingest, transcription, clip scoring, reframing, rendering, API |
-| [Phase 4: Billing, auth & deployment](docs/phase-4-deployment.md) | Credits, Stripe, Clerk, Docker, Vercel + VPS deploy, CI/CD |
+| [Phase 4: Billing, auth & deployment](docs/phase-4-deployment.md) | Accounts, credits, Stripe, Docker, Vercel + VPS deploy, CI/CD |
 
 ## Quick start (local development)
 
 You need Node 20+, ffmpeg 7+, PostgreSQL 17, Redis and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-cp .env.example .env              # set SIGNING_SECRET
+cp .env.example .env              # set SIGNING_SECRET, ADMIN_EMAIL and ADMIN_PASSWORD
 npm install
 npm run db:migrate && npm run db:seed
 (cd services/ml && uv sync)
@@ -35,7 +36,26 @@ Open http://localhost:3100.
 NODE_ENV=development WEB_ORIGIN=http://localhost:3000 docker compose up --build
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. Log in as the administrator, or sign up for a Free account. Pro and Business can
+be bought once the Stripe keys are set; until then the administrator can give people a plan on the Admin page.
+
+On a Mac, run `npm run lips` in a second terminal for MuseTalk lip sync. Without it the older Wav2Lip is used.
+
+### Settings you supply
+
+All of them go in `.env`, which is never committed. `.env.example` explains each one.
+
+| Setting | Needed for |
+|---|---|
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The administrator account |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Continue with Google |
+| `STRIPE_*` | Selling plans |
+| `SMTP_URL`, `MAIL_FROM` | Emailing password-reset links (otherwise they appear in the API log) |
+
+### Model licences
+
+Some dubbing models are for non-commercial use only: NLLB-200 and MMS (CC BY-NC) and Wav2Lip (research).
+Replace them before charging real customers for dubbing.
 
 ## Layout
 

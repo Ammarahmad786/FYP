@@ -13,8 +13,8 @@ export function EditorProvider({ project, clipId, children }: { project: Project
     const clip = project.clips.find((c) => c.id === clipId);
     if (clip) {
       store.getState().setActiveClip(clip.id);
-      store.getState().seek(clip.startMs);
-      store.setState({ leftTab: "clips" });
+      store.getState().seekSource(clip.startMs);
+      store.setState({ leftTab: "clips", past: [], future: [] });
     }
     return store;
   });

@@ -95,6 +95,29 @@ export function localizeStyle(style: CaptionStyle, language: string | null | und
   };
 }
 
+const SCRIPT_LANGUAGES: [RegExp, string][] = [
+  [/\p{Script=Arabic}/u, "ur"],
+  [/\p{Script=Devanagari}/u, "hi"],
+  [/\p{Script=Bengali}/u, "bn"],
+  [/\p{Script=Gurmukhi}/u, "pa"],
+  [/\p{Script=Gujarati}/u, "gu"],
+  [/\p{Script=Tamil}/u, "ta"],
+  [/\p{Script=Telugu}/u, "te"],
+  [/\p{Script=Hebrew}/u, "he"],
+  [/\p{Script=Cyrillic}/u, "ru"],
+  [/\p{Script=Greek}/u, "el"],
+  [/\p{Script=Thai}/u, "th"],
+  [/\p{Script=Hangul}/u, "ko"],
+  [/[\p{Script=Hiragana}\p{Script=Katakana}]/u, "ja"],
+  [/\p{Script=Han}/u, "zh"],
+];
+
+/** The font for text whose letters the Latin display fonts lack, or null if any font will do. */
+export function scriptFont(text: string, language?: string | null): string | null {
+  if (!/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(text)) return null;
+  return dubLanguage(language)?.font ?? dubLanguage(SCRIPT_LANGUAGES.find(([letters]) => letters.test(text))?.[1])?.font ?? null;
+}
+
 export interface PhraseWord extends Range {
   text: string;
   speaker: string | null;

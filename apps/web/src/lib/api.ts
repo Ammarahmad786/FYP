@@ -1,10 +1,10 @@
-// Thin client for apps/api. Projects whose id isn't one of the bundled samples come from here.
+// Thin client for apps/api.
 
 import type { Usage } from "@creatorsync/backend/credits";
 import type { ClipUpdate, ExportRequest } from "@creatorsync/backend/exports";
 import type { Plan, PlanTier } from "@creatorsync/core/plans";
 import type { ProjectData, ProjectSummary } from "@creatorsync/core/types";
-import { clerkEnabled } from "./auth-config";
+import type { EditorDoc, ProjectAsset } from "@creatorsync/core/timeline";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -23,34 +23,32 @@ export class ApiError extends Error {
   }
 }
 
-interface ClerkWindow {
-  Clerk?: { session?: { getToken(): Promise<string | null> } | null };
-}
+/** Pages that work without an account, so a 401 there isn't a reason to send someone to sign in. */
+const PUBLIC_PAGE = /^\/($|sign-in|sign-up|forgot-password|reset-password)/;
 
-/** The Clerk session token: from the browser's Clerk instance, or the request on the server. */
-async function sessionToken(): Promise<string | null> {
-  if (!clerkEnabled) return null;
-  if (typeof window !== "undefined") return (await (window as ClerkWindow).Clerk?.session?.getToken()) ?? null;
-  const { auth } = await import("@clerk/nextjs/server");
-  return (await auth()).getToken();
+/** Server components pass on the visitor's own cookies; browsers attach them because of `credentials`. */
+async function visitorHeaders(): Promise<Record<string, string>> {
+  if (typeof window !== "undefined") return {};
+  const { headers } = await import("next/headers");
+  const cookie = (await headers()).get("cookie");
+  return cookie ? { cookie } : {};
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = await sessionToken();
   const res = await fetch(`${baseUrl()}${path}`, {
     ...init,
-    headers: {
-      ...(init.body ? { "content-type": "application/json" } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
+    headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(await visitorHeaders()), ...init.headers },
+    credentials: "include",
     cache: "no-store",
   });
   if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined" && !PUBLIC_PAGE.test(window.location.pathname)) {
+      window.location.assign(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    }
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`);
   }
-  return res.json() as Promise<T>;
+  return (res.status === 204 ? undefined : res.json()) as Promise<T>;
 }
 
 export type ApiProjectSummary = ProjectSummary & { thumbnailUrl: string | null };
@@ -77,7 +75,7 @@ export interface ExportStatus {
   previewUrl: string | null;
 }
 
-export const createExport = (body: Omit<ExportRequest, "resolution" | "fps" | "burnCaptions" | "aspectRatio" | "layout" | "cuts"> & Partial<ExportRequest>) =>
+export const createExport = (body: Omit<ExportRequest, "resolution" | "fps" | "burnCaptions" | "aspectRatio" | "layout" | "cuts" | "items" | "wordEdits" | "offTracks"> & Partial<ExportRequest>) =>
   request<{ exportId: string }>("/v1/exports", { method: "POST", body: JSON.stringify(body) });
 
 /** Trims, renames, reshapes, removes or restores a clip. */
@@ -85,11 +83,18 @@ export const updateClip = (id: string, changes: ClipUpdate) => request<{ ok: tru
 
 export const getExport = (id: string) => request<ExportStatus>(`/v1/exports/${id}`);
 
-/** Project events (job progress) over server-sent events. EventSource can't send headers, so the token rides in the query. */
-export async function projectEvents(id: string): Promise<EventSource> {
-  const token = await sessionToken();
-  return new EventSource(`${API_URL}/v1/projects/${encodeURIComponent(id)}/events${token ? `?token=${encodeURIComponent(token)}` : ""}`);
+/** Project events (job progress) over server-sent events. */
+export const projectEvents = (id: string) => new EventSource(`${API_URL}/v1/projects/${encodeURIComponent(id)}/events`, { withCredentials: true });
+
+/** `closing` keeps the request alive while the page goes away (browsers allow that for small bodies only). */
+export function saveEditor(id: string, doc: EditorDoc, revision: number, closing = false) {
+  const body = JSON.stringify({ doc, revision });
+  return request<{ revision: number }>(`/v1/projects/${encodeURIComponent(id)}/editor`, { method: "PUT", body, keepalive: closing && body.length < 60_000 });
 }
+
+export const renameProject = (id: string, name: string) => request<unknown>(`/v1/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+export const deleteProject = (id: string) => request<unknown>(`/v1/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const deleteAsset = (id: string) => request<unknown>(`/v1/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 /** Starts (or reopens) a dubbed copy of the project in `language`. */
 export const dubProject = (id: string, language: string) =>
@@ -101,7 +106,18 @@ export const reprocessProject = (id: string) => request<{ jobId: string }>(`/v1/
 export const findClips = (id: string) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/clips`, { method: "POST" });
 
 export interface Me {
-  user: { id: string; email: string; name: string | null; avatarUrl: string | null };
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    avatarUrl: string | null;
+    isAdmin: boolean;
+    /** Has chosen Start Free or a plan. */
+    onboarded: boolean;
+    hasPassword: boolean;
+    hasGoogle: boolean;
+    createdAt: string;
+  };
   workspace: { id: string; name: string; slug: string; role: "ADMIN" | "EDITOR" | "VIEWER" };
   usage: Usage;
   billingEnabled: boolean;
@@ -116,20 +132,78 @@ export const getTransactions = () =>
 export const startCheckout = (tier: Exclude<PlanTier, "FREE">) => request<{ url: string }>("/v1/billing/checkout", { method: "POST", body: JSON.stringify({ tier }) });
 export const openPortal = () => request<{ url: string }>("/v1/billing/portal", { method: "POST" });
 
+export interface AuthConfig {
+  mode: "accounts" | "dev";
+  google: boolean;
+  /** "console": reset links are only written to the server's log. "off": email isn't set up. */
+  email: "smtp" | "console" | "off";
+}
+export const getAuthConfig = () => request<AuthConfig>("/v1/auth/config");
+export const updateProfile = (body: { name?: string; workspaceName?: string }) => request<unknown>("/v1/me", { method: "PATCH", body: JSON.stringify(body) });
+export const startFree = () => request<unknown>("/v1/me/onboarding", { method: "POST" });
+
+export interface AdminStats {
+  users: number;
+  newUsers: number;
+  projects: number;
+  exports: number;
+  failedJobs: number;
+  processedSeconds: number;
+  plans: Partial<Record<PlanTier, number>>;
+}
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "USER" | "ADMIN";
+  createdAt: string;
+  suspended: boolean;
+  projects: number;
+  plan: PlanTier;
+  usedSeconds: number;
+  paidThroughStripe: boolean;
+}
+export const getAdminStats = () => request<AdminStats>("/v1/admin/stats");
+export const getAdminUsers = (q: string, page: number) => request<{ users: AdminUser[]; total: number; pageSize: number }>(`/v1/admin/users?${new URLSearchParams({ q, page: String(page) })}`);
+export const updateUser = (id: string, body: { plan?: PlanTier; suspended?: boolean }) => request<unknown>(`/v1/admin/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+
 const PARALLEL_PARTS = 4;
 
-/**
- * Chunked upload: init → presigned part URLs → parallel PUTs with per-part retry → complete.
- * Parts go straight to object storage; the API only signs URLs.
- */
-export async function uploadFile(file: File, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<string> {
-  const durationMs = await mediaDuration(file);
-  const init = await request<{ projectId: string; mediaId: string; partSize: number; partCount: number }>("/v1/uploads", {
+interface UploadStart {
+  projectId: string;
+  mediaId: string;
+  partSize: number;
+  partCount: number;
+}
+
+/** Uploads a source video and starts processing it. Returns the new project's id. */
+export async function uploadFile(file: File, onProgress: (fraction: number) => void, { signal, template, name }: { signal?: AbortSignal; template?: string; name?: string } = {}): Promise<string> {
+  const { durationMs } = await mediaInfo(file);
+  const init = await request<UploadStart>("/v1/uploads", {
     method: "POST",
-    body: JSON.stringify({ fileName: file.name, size: file.size, mimeType: file.type || "video/mp4", durationMs }),
+    body: JSON.stringify({ fileName: file.name, size: file.size, mimeType: file.type || "video/mp4", durationMs, template, projectName: name }),
     signal,
   });
+  await sendParts(init, file, onProgress, signal);
+  return init.projectId;
+}
 
+/** Adds a picture, video or sound to a project's media, ready for the timeline. */
+export async function uploadAsset(projectId: string, file: File, onProgress: (fraction: number) => void): Promise<ProjectAsset> {
+  const info = await mediaInfo(file);
+  const init = await request<UploadStart>(`/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+    method: "POST",
+    body: JSON.stringify({ fileName: file.name, size: file.size, mimeType: file.type, ...info }),
+  });
+  const { asset } = await sendParts<{ asset: ProjectAsset }>(init, file, onProgress);
+  return asset;
+}
+
+/**
+ * Chunked upload: presigned part URLs → parallel PUTs with per-part retry → complete.
+ * Parts go straight to object storage; the API only signs URLs.
+ */
+async function sendParts<T>(init: UploadStart, file: File, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
   const sent = new Array<number>(init.partCount).fill(0);
   const report = () => onProgress(sent.reduce((a, b) => a + b, 0) / file.size);
   const parts: { partNumber: number; etag: string }[] = [];
@@ -155,23 +229,39 @@ export async function uploadFile(file: File, onProgress: (fraction: number) => v
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL_PARTS, init.partCount) }, worker));
 
-  await request(`/v1/uploads/${init.mediaId}/complete`, { method: "POST", body: JSON.stringify({ parts }), signal });
-  return init.projectId;
+  return request<T>(`/v1/uploads/${init.mediaId}/complete`, { method: "POST", body: JSON.stringify({ parts }), signal });
 }
 
-/** Reads the duration from the file's metadata, so credit is checked before any bytes are sent. */
-function mediaDuration(file: File): Promise<number | undefined> {
+interface MediaInfo {
+  durationMs?: number;
+  width?: number;
+  height?: number;
+}
+
+/** Reads length and size from the file itself, so credit is checked before any bytes are sent. */
+async function mediaInfo(file: File): Promise<MediaInfo> {
+  if (file.type.startsWith("image/")) {
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    if (!bitmap) return {};
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  }
   return new Promise((resolve) => {
     const el = document.createElement(file.type.startsWith("audio/") ? "audio" : "video");
     const url = URL.createObjectURL(file);
-    const done = (ms?: number) => {
+    const done = (info: MediaInfo) => {
       URL.revokeObjectURL(url);
-      resolve(ms && Number.isFinite(ms) ? Math.round(ms) : undefined);
+      resolve(info);
     };
     el.preload = "metadata";
-    el.onloadedmetadata = () => done(el.duration * 1000);
-    el.onerror = () => done();
-    setTimeout(() => done(), 5000);
+    el.onloadedmetadata = () => {
+      const ms = Math.round(el.duration * 1000);
+      const video = el instanceof HTMLVideoElement && el.videoWidth ? { width: el.videoWidth, height: el.videoHeight } : {};
+      done({ ...(Number.isFinite(ms) && ms > 0 ? { durationMs: ms } : {}), ...video });
+    };
+    el.onerror = () => done({});
+    setTimeout(() => done({}), 5000);
     el.src = url;
   });
 }

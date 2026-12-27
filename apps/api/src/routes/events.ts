@@ -3,6 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { QueueEvents } from "bullmq";
+import { env } from "@creatorsync/backend/config";
 import { QUEUE_NAMES, redisConnection } from "@creatorsync/backend/queues";
 import { prisma } from "@creatorsync/db";
 import { authenticate } from "../auth";
@@ -53,7 +54,8 @@ export async function eventRoutes(app: FastifyInstance) {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
-      "Access-Control-Allow-Origin": req.headers.origin ?? "*",
+      // Hijacked replies skip the CORS plugin. The cookie is only readable by our own web app.
+      ...(req.headers.origin && env().WEB_ORIGIN.split(",").includes(req.headers.origin) ? { "Access-Control-Allow-Origin": req.headers.origin, "Access-Control-Allow-Credentials": "true" } : {}),
       "X-Accel-Buffering": "no",
     });
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);

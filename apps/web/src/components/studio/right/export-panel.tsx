@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { Clapperboard, Download, FileJson, FileText, Loader2, Subtitles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -15,36 +16,38 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useMe } from "@/hooks/use-me";
 import { createExport, getExport, type ExportStatus } from "@/lib/api";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
-import { mergeRanges, outputDuration } from "@creatorsync/core/edl";
+import { outputWords } from "@creatorsync/core/render";
+import { applyWordEdits, segmentsWithin, timelineDuration } from "@creatorsync/core/timeline";
 import { downloadText, formatClock } from "@/lib/format";
 import { buildCues, toJSON, toSRT, toTXT, toVTT } from "@creatorsync/core/subtitles";
-import { ASPECT_RATIOS, type Range } from "@creatorsync/core/types";
+import { ASPECT_RATIOS } from "@creatorsync/core/types";
 
 const FULL = "full";
 
 interface RenderJob {
   id: string;
   label: string;
-  /** Set for API projects: the export to poll. Sample projects simulate progress. */
-  exportId?: string;
 }
 
 export function ExportPanel() {
   const project = useEditor((s) => s.project);
-  const ranges = useEditor((s) => s.ranges);
+  const segments = useEditor((s) => s.doc.segments);
+  const wordEdits = useEditor((s) => s.doc.wordEdits);
+  const captions = useEditor((s) => s.doc.captions);
+  const setCaptions = useEditor((s) => s.setCaptions);
   const activeClipId = useEditor((s) => s.activeClipId);
-  const aspectRatio = useEditor((s) => s.aspectRatio);
+  const aspectRatio = useEditor((s) => s.doc.aspectRatio);
   const store = useEditorStore();
-  const live = !!project.status;
-  // Plan limits for API projects (the API enforces them too).
+  // Plan limits (the API enforces them too).
   const usage = useMe()?.usage;
-  const maxHeight = live ? (usage?.maxExportHeight ?? 1080) : 2160;
+  const maxHeight = usage?.maxExportHeight ?? 720;
 
   const [scope, setScope] = useState<string>(activeClipId ?? FULL);
-  const [height, setHeight] = useState("1080");
+  const [wantedHeight, setHeight] = useState("1080");
+  const height = String(Math.min(Number(wantedHeight), maxHeight));
   const [fps, setFps] = useState("30");
   const [format, setFormat] = useState("MP4");
-  const [burnCaptions, setBurnCaptions] = useState(true);
+  const [starting, setStarting] = useState(false);
   const [jobs, setJobs] = useState<RenderJob[]>([]);
 
   // Follow the clip selected elsewhere in the editor, while still letting this dropdown override it.
@@ -54,27 +57,52 @@ export function ExportPanel() {
     if (activeClipId) setScope(activeClipId);
   }
 
-  // A clip export is the full edit plus two extra cuts: everything before and after the clip.
+  // A clip export is the part of the timeline that shows the clip.
   const clip = project.clips.find((c) => c.id === scope);
-  const scopedRanges = useMemo<Range[]>(
-    () =>
-      clip
-        ? mergeRanges([...ranges, { startMs: 0, endMs: clip.startMs }, { startMs: clip.endMs, endMs: project.durationMs }])
-        : ranges,
-    [clip, ranges, project.durationMs],
-  );
-  const cues = useMemo(() => buildCues(project.words, scopedRanges), [project.words, scopedRanges]);
-  const duration = outputDuration(scopedRanges, project.durationMs);
+  const scoped = useMemo(() => (clip ? segmentsWithin(segments, clip) : segments), [clip, segments]);
+  // Already in output time, so the subtitle writers have nothing left to cut.
+  const words = useMemo(() => outputWords(applyWordEdits(project.words, wordEdits), scoped), [project.words, wordEdits, scoped]);
+  const cues = useMemo(() => buildCues(words, []), [words]);
+  const duration = timelineDuration(scoped);
   const baseName = slug(clip ? clip.title : project.name);
+
+  const render = async () => {
+    // Snapshot the editor so the render matches what is on screen, even if editing continues.
+    const { doc } = store.getState();
+    setStarting(true);
+    try {
+      const { exportId } = await createExport({
+        projectId: project.id,
+        clipId: clip?.id ?? null,
+        format: format as "MP4" | "MP3" | "WAV",
+        resolution: Number(height) as 720 | 1080 | 2160,
+        fps: Number(fps) as 30 | 60,
+        aspectRatio: doc.aspectRatio,
+        layout: doc.layout,
+        burnCaptions: doc.captions,
+        style: doc.style,
+        segments: doc.segments,
+        items: doc.items,
+        wordEdits: doc.wordEdits,
+        offTracks: doc.offTracks,
+        watermark: doc.watermark && project.brandKit.watermarkText ? project.brandKit.watermarkText : null,
+      });
+      setJobs((j) => [{ id: exportId, label: `${clip ? clip.title : "Full video"} · ${format === "MP4" ? `${height}p${fps} ` : ""}${format}` }, ...j]);
+    } catch (e) {
+      toast.error("Could not start the export", { description: (e as Error).message });
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const subtitleExports = [
     { label: "SRT", icon: Subtitles, run: () => downloadText(`${baseName}.srt`, toSRT(cues), "application/x-subrip") },
     { label: "VTT", icon: Subtitles, run: () => downloadText(`${baseName}.vtt`, toVTT(cues), "text/vtt") },
-    { label: "TXT", icon: FileText, run: () => downloadText(`${baseName}.txt`, toTXT(project.words, scopedRanges, project.speakers)) },
+    { label: "TXT", icon: FileText, run: () => downloadText(`${baseName}.txt`, toTXT(words, [], project.speakers)) },
     {
       label: "JSON",
       icon: FileJson,
-      run: () => downloadText(`${baseName}.json`, toJSON(project.words, scopedRanges, project.durationMs), "application/json"),
+      run: () => downloadText(`${baseName}.json`, toJSON(words, [], duration), "application/json"),
     },
   ];
 
@@ -88,7 +116,7 @@ export function ExportPanel() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={FULL}>Full edit</SelectItem>
+              <SelectItem value={FULL}>Full video</SelectItem>
               {project.clips.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   Clip · {c.title} ({c.viralScore})
@@ -159,7 +187,7 @@ export function ExportPanel() {
               <ToggleGroupItem value="720" className="flex-1">
                 720p
               </ToggleGroupItem>
-              <ToggleGroupItem value="1080" className="flex-1">
+              <ToggleGroupItem value="1080" className="flex-1" disabled={maxHeight < 1080} title={maxHeight < 1080 ? "1080p needs the Pro plan" : undefined}>
                 1080p
               </ToggleGroupItem>
               <ToggleGroupItem value="2160" className="flex-1" disabled={maxHeight < 2160} title={maxHeight < 2160 ? "4K needs the Pro plan" : undefined}>
@@ -168,42 +196,16 @@ export function ExportPanel() {
             </ToggleGroup>
           </div>
           <label className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Burn in animated captions</span>
-            <Switch checked={burnCaptions} onCheckedChange={setBurnCaptions} />
+            <span className="text-muted-foreground">Show captions in the video</span>
+            <Switch checked={captions} onCheckedChange={setCaptions} />
           </label>
-          <Button
-            className="w-full"
-            onClick={async () => {
-              const label = `${clip ? clip.title : "Full edit"} · ${format === "MP4" ? `${height}p${fps} ` : ""}${format}`;
-              if (!live) return setJobs((j) => [{ id: crypto.randomUUID(), label }, ...j]);
-              // Snapshot the editor so the render matches what is on screen, even if editing continues.
-              const s = store.getState();
-              try {
-                const { exportId } = await createExport({
-                  projectId: project.id,
-                  clipId: clip?.id ?? null,
-                  format: format as "MP4" | "MP3" | "WAV",
-                  resolution: Number(height) as 720 | 1080 | 2160,
-                  fps: Number(fps) as 30 | 60,
-                  aspectRatio: s.aspectRatio,
-                  layout: s.layout,
-                  burnCaptions,
-                  style: s.style,
-                  cuts: s.ranges,
-                  watermark: s.watermark && project.brandKit.watermarkText ? project.brandKit.watermarkText : null,
-                });
-                setJobs((j) => [{ id: exportId, label, exportId }, ...j]);
-              } catch (e) {
-                toast.error("Could not start the render", { description: (e as Error).message });
-              }
-            }}
-          >
-            <Clapperboard /> Render {format === "MP4" ? "video" : "audio"}
+          <Button className="w-full" disabled={starting || !duration} onClick={render}>
+            {starting ? <Loader2 className="animate-spin" /> : <Clapperboard />} Export {format === "MP4" ? "video" : "audio"}
           </Button>
-          {!live && <p className="text-[11px] text-muted-foreground">Sample project: render progress is simulated. Upload a video to render for real.</p>}
-          {live && usage?.watermarkRequired && (
+          {!duration && <p className="text-[11px] text-muted-foreground">{clip ? "This clip has been cut from the timeline." : "The timeline is empty."}</p>}
+          {usage?.watermarkRequired && (
             <p className="text-[11px] text-muted-foreground">
-              Free plan renders include a small CreatorSync watermark. <a href="/billing" className="underline">Upgrade</a> to remove it.
+              Free plan videos include a small CreatorSync watermark. <Link href="/billing" className="underline">Upgrade</Link> to remove it.
             </p>
           )}
         </section>
@@ -221,10 +223,7 @@ export function ExportPanel() {
 }
 
 function JobRow({ job }: { job: RenderJob }) {
-  return job.exportId ? <LiveJobRow job={job} exportId={job.exportId} /> : <SimulatedJobRow job={job} />;
-}
-
-function LiveJobRow({ job, exportId }: { job: RenderJob; exportId: string }) {
+  const exportId = job.id;
   const [status, setStatus] = useState<ExportStatus | null>(null);
   const finished = status?.status === "COMPLETED" || status?.status === "FAILED";
 
@@ -246,22 +245,6 @@ function LiveJobRow({ job, exportId }: { job: RenderJob; exportId: string }) {
   );
 }
 
-function SimulatedJobRow({ job }: { job: RenderJob }) {
-  const [progress, setProgress] = useState(0);
-  const done = progress >= 100;
-  const timer = useRef<number>(undefined);
-
-  useEffect(() => {
-    timer.current = window.setInterval(() => setProgress((p) => Math.min(100, p + 4 + Math.random() * 8)), 400);
-    return () => window.clearInterval(timer.current);
-  }, []);
-  useEffect(() => {
-    if (done) window.clearInterval(timer.current);
-  }, [done]);
-
-  return <JobRowView label={job.label} progress={progress} state={done ? "done" : "running"} error={null} downloadUrl={null} sizeBytes={null} />;
-}
-
 interface JobRowViewProps {
   label: string;
   progress: number;
@@ -276,9 +259,9 @@ function JobRowView({ label, progress, state, error, downloadUrl, sizeBytes }: J
     <div className="rounded-lg border p-2.5 text-xs">
       <div className="flex items-center gap-2">
         {state === "done" ? (
-          <Badge className="bg-emerald-500/20 text-emerald-300">Done</Badge>
+          <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">Done</Badge>
         ) : state === "failed" ? (
-          <Badge className="bg-red-500/20 text-red-300">Failed</Badge>
+          <Badge className="bg-red-500/20 text-red-700 dark:text-red-300">Failed</Badge>
         ) : (
           <Loader2 className="size-3.5 animate-spin text-primary" />
         )}
@@ -286,7 +269,7 @@ function JobRowView({ label, progress, state, error, downloadUrl, sizeBytes }: J
         {state !== "failed" && <span className="ml-auto font-mono tabular-nums text-muted-foreground">{Math.floor(progress)}%</span>}
       </div>
       {state === "running" && <Progress value={progress} className="mt-2 h-1" />}
-      {error && <p className="mt-1.5 break-words text-red-300/90">{error}</p>}
+      {error && <p className="mt-1.5 break-words text-destructive">{error}</p>}
       {downloadUrl && (
         <Button asChild size="xs" variant="outline" className="mt-2 w-full">
           <a href={downloadUrl}>

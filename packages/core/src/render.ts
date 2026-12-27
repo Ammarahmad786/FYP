@@ -54,7 +54,7 @@ export function clipSegments(cuts: Range[], durationMs: number, clip?: Range, in
  */
 export function outputWords(words: Word[], keep: Range[]): Word[] {
   const out: Word[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   let offset = 0;
   for (const k of keep) {
     const at = (t: number) => offset + Math.min(Math.max(t, k.startMs), k.endMs) - k.startMs;
@@ -62,26 +62,30 @@ export function outputWords(words: Word[], keep: Range[]): Word[] {
       const mid = (w.startMs + w.endMs) / 2;
       if (mid < k.startMs || mid >= k.endMs) continue;
       const startMs = at(w.startMs);
-      out.push({ ...w, id: seen.has(w.id) ? `${w.id}-again` : w.id, index: out.length, startMs, endMs: Math.max(startMs + 40, at(w.endMs)) });
-      seen.add(w.id);
+      out.push({ ...w, id: seen.has(w.id) ? `${w.id}-${seen.get(w.id)}` : w.id, index: out.length, startMs, endMs: Math.max(startMs + 40, at(w.endMs)) });
+      seen.set(w.id, (seen.get(w.id) ?? 0) + 1);
     }
     offset += k.endMs - k.startMs;
   }
   return out;
 }
 
-/** Crop path re-timed onto the output timeline; each edit point becomes a 1 ms hard cut. */
-export function remapKeyframes(keyframes: Keyframe[], keep: Range[]): Keyframe[] {
+/**
+ * Crop path re-timed onto the output timeline; each edit point becomes a 1 ms hard cut. A piece with
+ * its own `frameX` holds that framing instead of following the speaker.
+ */
+export function remapKeyframes(keyframes: Keyframe[], keep: (Range & { frameX?: number | null })[]): Keyframe[] {
   const out: Keyframe[] = [];
   let offset = 0;
   keep.forEach((k, i) => {
-    const inside = keyframes.filter((f) => f.tMs > k.startMs && f.tMs < k.endMs);
+    const fixed = k.frameX ?? null;
+    const cxAt = (t: number) => fixed ?? cropXAt(keyframes, t);
+    const inside = fixed === null ? keyframes.filter((f) => f.tMs > k.startMs && f.tMs < k.endMs) : [];
     const start = offset;
-    if (i > 0) out.push({ tMs: start, cx: cropXAt(keyframes, k.startMs) });
-    else out.push({ tMs: 0, cx: cropXAt(keyframes, k.startMs) });
+    out.push({ tMs: i > 0 ? start : 0, cx: cxAt(k.startMs) });
     for (const f of inside) out.push({ tMs: start + (f.tMs - k.startMs), cx: f.cx });
     offset += k.endMs - k.startMs;
-    out.push({ tMs: Math.max(start, offset - 1), cx: cropXAt(keyframes, k.endMs) });
+    out.push({ tMs: Math.max(start, offset - 1), cx: cxAt(k.endMs) });
   });
   return out;
 }

@@ -14,7 +14,8 @@
     "db:migrate": "npm run migrate -w @creatorsync/db",
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "db:seed": "npm run seed -w @creatorsync/backend"
+    "db:seed": "npm run seed -w @creatorsync/backend",
+    "admin:reset": "npm run seed -w @creatorsync/backend -- --reset-admin-password"
   },
   "devDependencies": {
     "ajv": "^8.20.0"

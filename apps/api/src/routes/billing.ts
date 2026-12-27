@@ -20,11 +20,17 @@ export async function billingRoutes(app: FastifyInstance) {
     /** The signed-in user, their workspace and its plan usage (sidebar meter, billing page). */
     authed.get("/v1/me", async (req) => {
       const [user, workspace, usage] = await Promise.all([
-        prisma.user.findUniqueOrThrow({ where: { id: req.principal.userId }, select: { id: true, email: true, name: true, avatarUrl: true } }),
+        prisma.user.findUniqueOrThrow({ where: { id: req.principal.userId }, select: { id: true, email: true, name: true, avatarUrl: true, onboardedAt: true, createdAt: true, accounts: { select: { providerId: true } } } }),
         prisma.workspace.findUniqueOrThrow({ where: { id: req.principal.workspaceId }, select: { id: true, name: true, slug: true } }),
         getUsage(prisma, req.principal.workspaceId),
       ]);
-      return { user, workspace: { ...workspace, role: req.principal.role }, usage, billingEnabled: !!billingConfigFromEnv(process.env) };
+      const { onboardedAt, accounts, ...profile } = user;
+      return {
+        user: { ...profile, isAdmin: req.principal.isAdmin, onboarded: req.principal.isAdmin || !!onboardedAt, hasPassword: accounts.some((a) => a.providerId === "credential"), hasGoogle: accounts.some((a) => a.providerId === "google") },
+        workspace: { ...workspace, role: req.principal.role },
+        usage,
+        billingEnabled: !!billingConfigFromEnv(process.env),
+      };
     });
 
     authed.get("/v1/billing/transactions", async (req) => {
@@ -40,7 +46,10 @@ export async function billingRoutes(app: FastifyInstance) {
     authed.post("/v1/billing/checkout", async (req) => {
       requireRole(req, "ADMIN");
       const { tier } = z.object({ tier: z.enum(["PRO", "BUSINESS", "ENTERPRISE"]) }).parse(req.body);
+      if (req.principal.isAdmin) throw httpError(409, "Administrators already have unlimited access");
       const { cfg, stripe } = billing();
+      // Whatever happens at checkout, this person has made their choice: cancelling leaves them on Free.
+      await prisma.user.updateMany({ where: { id: req.principal.userId, onboardedAt: null }, data: { onboardedAt: new Date() } });
       return { url: await createCheckout(stripe, prisma, cfg, { workspaceId: req.principal.workspaceId, tier, email: req.principal.email }) };
     });
 

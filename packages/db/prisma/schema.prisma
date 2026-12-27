@@ -19,6 +19,12 @@ datasource db {
 // ENUMS
 // ─────────────────────────────────────────────────────────────
 
+/// Platform-wide role. ADMIN bypasses every plan limit and can manage users.
+enum UserRole {
+  USER
+  ADMIN
+}
+
 enum WorkspaceRole {
   ADMIN
   EDITOR
@@ -49,14 +55,14 @@ enum SubscriptionStatus {
 }
 
 enum CreditReason {
-  PERIOD_GRANT        // monthly allowance
-  TOP_UP              // one-off purchase
-  RESERVATION         // held when a job is enqueued
+  PERIOD_GRANT // monthly allowance
+  TOP_UP // one-off purchase
+  RESERVATION // held when a job is enqueued
   RESERVATION_RELEASE // returned when a job fails / is cancelled
-  USAGE               // final charge on job completion
+  USAGE // final charge on job completion
   REFUND
-  ADJUSTMENT          // manual admin correction
-  EXPIRY              // unused allowance expired at period end
+  ADJUSTMENT // manual admin correction
+  EXPIRY // unused allowance expired at period end
 }
 
 enum ProjectStatus {
@@ -71,11 +77,11 @@ enum ProjectStatus {
 enum MediaKind {
   SOURCE_VIDEO
   SOURCE_AUDIO
-  AUDIO_EXTRACT  // 16 kHz mono WAV/FLAC for ASR
+  AUDIO_EXTRACT // 16 kHz mono WAV/FLAC for ASR
   AUDIO_ENHANCED // denoised / normalised track
-  PROXY          // low-res H.264 for the browser editor
+  PROXY // low-res H.264 for the browser editor
   THUMBNAIL
-  WAVEFORM       // peaks JSON for the timeline
+  WAVEFORM // peaks JSON for the timeline
   BROLL
   IMAGE
   STICKER
@@ -84,9 +90,9 @@ enum MediaKind {
   FONT
   VOICE_SAMPLE
   TTS_AUDIO
-  RENDER         // final MP4
-  SUBTITLE       // SRT / VTT / ASS / JSON export
-  FACE_TRACKS    // face-tracking samples + tracks JSON (reframing input)
+  RENDER // final MP4
+  SUBTITLE // SRT / VTT / ASS / JSON export
+  FACE_TRACKS // face-tracking samples + tracks JSON (reframing input)
 }
 
 enum MediaStatus {
@@ -193,7 +199,7 @@ enum ClipStatus {
 }
 
 enum EditSource {
-  MANUAL     // timeline razor
+  MANUAL // timeline razor
   TRANSCRIPT // text-based edit (deleted words)
   SILENCE
   FILLER
@@ -249,14 +255,20 @@ enum PostStatus {
 // ─────────────────────────────────────────────────────────────
 
 model User {
-  id         String   @id @default(cuid())
-  authId     String   @unique // Clerk / NextAuth subject
-  email      String   @unique
-  name       String?
-  avatarUrl  String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id            String    @id @default(cuid())
+  authId        String?   @unique // only the seeded local dev user (AUTH_MODE=dev) has one
+  email         String    @unique
+  name          String?
+  avatarUrl     String?
+  emailVerified Boolean   @default(false)
+  role          UserRole  @default(USER)
+  onboardedAt   DateTime? // set once the user has picked Free or a paid plan
+  suspendedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
+  sessions         AuthSession[]
+  accounts         AuthAccount[]
   ownedWorkspaces  Workspace[]       @relation("WorkspaceOwner")
   memberships      WorkspaceMember[]
   invitesSent      WorkspaceInvite[]
@@ -268,6 +280,55 @@ model User {
   exportsRequested Export[]
   socialAccounts   SocialAccount[]
   voiceConsents    VoiceProfile[]
+}
+
+// Sign-in tables, written by Better Auth (packages/backend/src/auth.ts). Passwords are stored only
+// as scrypt hashes, in AuthAccount.password.
+model AuthSession {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuthAccount {
+  id                    String    @id @default(cuid())
+  userId                String
+  accountId             String
+  providerId            String // "credential" (email + password) or "google"
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model AuthVerification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
 }
 
 model Workspace {
@@ -400,6 +461,9 @@ model Project {
   subtitleStyleId String?
   // Silence/filler auto-cut thresholds and other editor settings.
   editorSettings  Json          @default("{}")
+  // The saved timeline (backend/editor-state.ts). The revision rejects writes from a stale tab.
+  editorState     Json?
+  editorRevision  Int           @default(0)
   // A dubbed copy points at the project it was translated from.
   dubOfId         String?
   dubLanguage     String? // ISO 639-1 target language
@@ -636,27 +700,27 @@ model SubtitleStyle {
   preset      CaptionPreset @default(CUSTOM)
   isSystem    Boolean       @default(false)
 
-  fontId           String?
-  fontFamily       String           @default("Inter")
-  fontSizePx       Int              @default(64)
-  fontWeight       Int              @default(800)
-  uppercase        Boolean          @default(false)
-  lineHeight       Float            @default(1.1)
-  letterSpacing    Float            @default(0)
-  align            TextAlign        @default(CENTER)
-  positionY        Float            @default(0.72) // 0 = top, 1 = bottom (normalised)
-  maxWordsPerLine  Int              @default(3)
-  maxLines         Int              @default(2)
-  textColor        String           @default("#FFFFFF")
-  activeWordColor  String           @default("#FACC15")
-  pastWordColor    String?
+  fontId            String?
+  fontFamily        String           @default("Inter")
+  fontSizePx        Int              @default(64)
+  fontWeight        Int              @default(800)
+  uppercase         Boolean          @default(false)
+  lineHeight        Float            @default(1.1)
+  letterSpacing     Float            @default(0)
+  align             TextAlign        @default(CENTER)
+  positionY         Float            @default(0.72) // 0 = top, 1 = bottom (normalised)
+  maxWordsPerLine   Int              @default(3)
+  maxLines          Int              @default(2)
+  textColor         String           @default("#FFFFFF")
+  activeWordColor   String           @default("#FACC15")
+  pastWordColor     String?
   highlightBoxColor String?
-  strokeColor      String?          @default("#000000")
-  strokeWidthPx    Float            @default(6)
-  shadow           String? // CSS-like "0 4 12 rgba(0,0,0,.6)"
-  animation        CaptionAnimation @default(POP)
-  autoEmoji        Boolean          @default(false)
-  extra            Json             @default("{}") // escape hatch for preset-specific knobs
+  strokeColor       String?          @default("#000000")
+  strokeWidthPx     Float            @default(6)
+  shadow            String? // CSS-like "0 4 12 rgba(0,0,0,.6)"
+  animation         CaptionAnimation @default(POP)
+  autoEmoji         Boolean          @default(false)
+  extra             Json             @default("{}") // escape hatch for preset-specific knobs
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

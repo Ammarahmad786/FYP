@@ -97,8 +97,6 @@ export function ClipPreview({ project, segments, aspectRatio, captionStyle, play
           width={width}
           height={height}
           centerX={aspectRatio === "LANDSCAPE_16_9" ? 0.5 : (focus?.faceX ?? 0.5)}
-          speakers={project.speakers}
-          activeSpeaker={speaker}
           sourceUrl={project.media?.proxyUrl ?? project.media?.sourceUrl ?? null}
         />
         {captionStyle && (

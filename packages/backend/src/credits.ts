@@ -15,6 +15,9 @@ import type { CreditReason, Prisma, PrismaClient } from "@creatorsync/db";
 
 type Tx = Prisma.TransactionClient;
 
+/** Statuses that keep a paid plan's features on (PAST_DUE is Stripe's retry window). */
+const ENTITLED = new Set(["ACTIVE", "TRIALING", "PAST_DUE"]);
+
 export class InsufficientCreditsError extends Error {
   readonly statusCode = 402;
   constructor(
@@ -30,7 +33,7 @@ export class InsufficientCreditsError extends Error {
 interface Locked {
   balance: number;
   reserved: number;
-  /** Enterprise: usage is recorded but never limited. */
+  /** Enterprise and administrators: usage is recorded but never limited. */
   unlimited: boolean;
 }
 
@@ -39,8 +42,12 @@ async function lock(tx: Tx, workspaceId: string): Promise<Locked> {
     SELECT "creditBalanceSeconds" AS balance, "creditReservedSeconds" AS reserved
     FROM "Workspace" WHERE id = ${workspaceId} FOR UPDATE`;
   if (!rows.length) throw new Error(`Workspace ${workspaceId} not found`);
-  const sub = await tx.subscription.findUnique({ where: { workspaceId }, select: { includedSecondsPerPeriod: true, plan: true } });
-  return { balance: rows[0].balance, reserved: rows[0].reserved, unlimited: !!sub && sub.includedSecondsPerPeriod === null };
+  const { subscription: sub, owner } = await tx.workspace.findUniqueOrThrow({
+    where: { id: workspaceId },
+    select: { owner: { select: { role: true } }, subscription: { select: { includedSecondsPerPeriod: true, status: true } } },
+  });
+  const unlimited = owner.role === "ADMIN" || (!!sub && ENTITLED.has(sub.status) && sub.includedSecondsPerPeriod === null);
+  return { balance: rows[0].balance, reserved: rows[0].reserved, unlimited };
 }
 
 async function exists(tx: Tx, key: string): Promise<boolean> {
@@ -166,33 +173,43 @@ export interface Usage {
   maxExportHeight: number;
   watermarkRequired: boolean;
   hasBillingAccount: boolean;
+  /** Owned by a platform administrator: every limit is off and no subscription is needed. */
+  admin: boolean;
 }
 
+/**
+ * What a workspace may do right now. The one place plan rules are decided: the API, the worker and
+ * the web app all read this. Administrators skip the plan entirely, whatever their subscription says.
+ */
 export async function getUsage(db: PrismaClient, workspaceId: string): Promise<Usage> {
   const [ws, sub] = await Promise.all([
-    db.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { creditBalanceSeconds: true, creditReservedSeconds: true } }),
+    db.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { creditBalanceSeconds: true, creditReservedSeconds: true, owner: { select: { role: true } } } }),
     db.subscription.findUnique({ where: { workspaceId } }),
   ]);
-  const tier = sub?.plan ?? "FREE";
+  const admin = ws.owner.role === "ADMIN";
+  const entitled = !sub || ENTITLED.has(sub.status);
+  const tier: PlanTier = admin ? "ENTERPRISE" : entitled ? (sub?.plan ?? "FREE") : "FREE";
   const plan = PLANS[tier];
+  const limits = !admin && sub && entitled ? sub : null;
   const since = sub?.currentPeriodStart ?? new Date(0);
   const used = await db.creditTransaction.aggregate({ where: { workspaceId, reason: "USAGE", createdAt: { gte: since } }, _sum: { deltaSeconds: true } });
-  const unlimited = !!sub && sub.includedSecondsPerPeriod === null;
+  const includedSeconds = limits ? limits.includedSecondsPerPeriod : plan.includedSeconds;
   return {
     plan: tier,
-    status: sub?.status ?? "ACTIVE",
-    unlimited,
-    includedSeconds: sub ? sub.includedSecondsPerPeriod : plan.includedSeconds,
+    status: admin ? "ACTIVE" : (sub?.status ?? "ACTIVE"),
+    unlimited: includedSeconds === null,
+    includedSeconds,
     balanceSeconds: ws.creditBalanceSeconds,
     reservedSeconds: ws.creditReservedSeconds,
     availableSeconds: Math.max(0, ws.creditBalanceSeconds - ws.creditReservedSeconds),
     usedSeconds: -(used._sum.deltaSeconds ?? 0),
     periodStart: sub?.currentPeriodStart?.toISOString() ?? null,
-    periodEnd: sub?.currentPeriodEnd?.toISOString() ?? null,
-    cancelAtPeriodEnd: sub?.cancelAtPeriodEnd ?? false,
-    maxExportHeight: sub?.maxExportHeight ?? plan.maxExportHeight,
-    watermarkRequired: sub?.watermarkRequired ?? plan.watermarkRequired,
+    periodEnd: admin ? null : (sub?.currentPeriodEnd?.toISOString() ?? null),
+    cancelAtPeriodEnd: !admin && (sub?.cancelAtPeriodEnd ?? false),
+    maxExportHeight: limits?.maxExportHeight ?? plan.maxExportHeight,
+    watermarkRequired: limits?.watermarkRequired ?? plan.watermarkRequired,
     hasBillingAccount: !!sub?.providerCustomerId,
+    admin,
   };
 }
 

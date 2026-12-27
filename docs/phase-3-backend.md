@@ -217,12 +217,6 @@ The schema now validates and migrates (Prisma 7.10, driver adapter `@prisma/adap
   present face.
 - **Clip ranking without `ANTHROPIC_API_KEY`** is heuristic only. The Claude path is implemented and
   typechecked but was not run here because no key was configured.
-- **Waveform in the timeline** is still the Phase 2 synthetic shape. The real peaks are generated
-  (`waveformUrl`) but not drawn yet.
-- **Edits are not saved yet.** Edits live in the browser until an export snapshots them; a
-  `PUT /projects/:id/edits` endpoint would persist them between sessions.
-- **Auth** resolves to the seeded dev user. Phase 4 replaces `resolveUser` in `apps/api/src/auth.ts` with
-  Clerk JWT verification.
 - **macOS warning.** The Python service prints an objc warning about duplicate `libavdevice` classes (OpenCV
   and PyAV both bundle FFmpeg). It is harmless here and absent on Linux containers.
 - **npm workaround.** npm 10.8 needs `legacy-peer-deps` (root `.npmrc`). `ajv@8` is a root dev dependency so

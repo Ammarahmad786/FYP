@@ -1,24 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Columns2, Download, LayoutGrid, Redo2, Undo2, User } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, Columns2, Download, LayoutGrid, Loader2, User } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { BrandMark } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEditor } from "@/lib/editor/context";
+import { renameProject } from "@/lib/api";
+import { useEditor, useEditorStore } from "@/lib/editor/context";
+import { cn } from "@/lib/utils";
 import { ASPECT_RATIOS, type AspectRatio, type ClipLayout } from "@creatorsync/core/types";
 
-export function TopBar() {
-  const name = useEditor((s) => s.project.name);
-  const canUndo = useEditor((s) => s.past.length > 0);
-  const canRedo = useEditor((s) => s.future.length > 0);
-  const undo = useEditor((s) => s.undo);
-  const redo = useEditor((s) => s.redo);
-  const aspectRatio = useEditor((s) => s.aspectRatio);
+export function TopBar({ onExport }: { onExport?: () => void }) {
+  const aspectRatio = useEditor((s) => s.doc.aspectRatio);
   const setAspectRatio = useEditor((s) => s.setAspectRatio);
-  const layout = useEditor((s) => s.layout);
+  const layout = useEditor((s) => s.doc.layout);
   const setLayout = useEditor((s) => s.setLayout);
   const setRightTab = useEditor((s) => s.setRightTab);
 
@@ -31,26 +30,9 @@ export function TopBar() {
       </Button>
       <BrandMark className="hidden text-sm lg:flex" />
       <Separator orientation="vertical" className="mx-1 hidden h-5 lg:block" />
-      <span className="min-w-0 truncate text-sm font-medium">{name}</span>
+      <ProjectName />
 
-      <div className="ml-2 flex items-center">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" onClick={undo} disabled={!canUndo} aria-label="Undo">
-              <Undo2 />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Undo (⌘Z)</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" onClick={redo} disabled={!canRedo} aria-label="Redo">
-              <Redo2 />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Redo (⇧⌘Z)</TooltipContent>
-        </Tooltip>
-      </div>
+      <SaveStatus />
 
       <div className="ml-auto flex items-center gap-2">
         <ToggleGroup
@@ -62,7 +44,7 @@ export function TopBar() {
           aria-label="Aspect ratio"
         >
           {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((r) => (
-            <ToggleGroupItem key={r} value={r} className="px-2.5 font-mono text-xs">
+            <ToggleGroupItem key={r} value={r} className="px-1.5 font-mono text-xs sm:px-2.5">
               {ASPECT_RATIOS[r].label}
             </ToggleGroupItem>
           ))}
@@ -74,7 +56,7 @@ export function TopBar() {
           value={layout}
           onValueChange={(v) => v && setLayout(v as ClipLayout)}
           aria-label="Speaker layout"
-          className="hidden sm:flex"
+          className="hidden md:flex"
         >
           <Tooltip>
             <TooltipTrigger asChild>
@@ -101,10 +83,57 @@ export function TopBar() {
             <TooltipContent>Grid (3–4 speakers)</TooltipContent>
           </Tooltip>
         </ToggleGroup>
-        <Button size="sm" onClick={() => setRightTab("export")}>
-          <Download /> Export
+        <Button size="sm" onClick={() => (setRightTab("export"), onExport?.())}>
+          <Download /> <span className="max-sm:sr-only">Export</span>
         </Button>
       </div>
     </header>
+  );
+}
+
+function ProjectName() {
+  const store = useEditorStore();
+  const name = useEditor((s) => s.project.name);
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = async () => {
+    const next = draft?.trim();
+    setDraft(null);
+    if (!next || next === name) return;
+    const set = (name: string) => store.setState((s) => ({ project: { ...s.project, name } }));
+    set(next);
+    try {
+      await renameProject(store.getState().project.id, next);
+    } catch (e) {
+      set(name);
+      toast.error("Couldn't rename the project", { description: (e as Error).message });
+    }
+  };
+  return (
+    <input
+      aria-label="Project name"
+      value={draft ?? name}
+      maxLength={120}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") setDraft(null);
+      }}
+      className="w-24 min-w-0 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-medium outline-none hover:border-border focus:border-ring sm:w-56"
+    />
+  );
+}
+
+const SAVE_LABEL = { saved: "Saved", unsaved: "Saving…", saving: "Saving…", error: "Not saved, retrying", conflict: "Changed elsewhere" } as const;
+
+function SaveStatus() {
+  const state = useEditor((s) => s.saveState);
+  const bad = state === "error" || state === "conflict";
+  const Icon = bad ? CircleAlert : state === "saved" ? Check : Loader2;
+  return (
+    <span role="status" data-testid="save-state" className={cn("flex shrink-0 items-center gap-1 text-xs text-muted-foreground", bad && "text-destructive")}>
+      <Icon className={cn("size-3.5", !bad && state !== "saved" && "animate-spin")} />
+      <span className="max-lg:sr-only">{SAVE_LABEL[state]}</span>
+    </span>
   );
 }

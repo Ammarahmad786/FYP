@@ -21,13 +21,17 @@ export async function exportRoutes(app: FastifyInstance) {
     if (project.status !== "READY" || !project.sourceMedia) throw httpError(409, "Project is still processing");
     if (body.clipId && !(await prisma.clip.findFirst({ where: { id: body.clipId, projectId: project.id } }))) throw httpError(404, "Clip not found");
 
+    const assetIds = [...new Set(body.items.flatMap((i) => (i.kind === "TEXT" ? [] : [i.assetId])))];
+    const found = await prisma.mediaFile.count({ where: { id: { in: assetIds }, projectId: project.id, deletedAt: null, status: "READY" } });
+    if (found !== assetIds.length) throw httpError(409, "A picture, video or sound on the timeline has been deleted. Remove it and try again.");
+
     // Plan limits: resolution cap and the free-plan watermark are enforced here, not in the UI.
     const usage = await getUsage(prisma, req.principal.workspaceId);
     if (body.format === "MP4" && body.resolution > usage.maxExportHeight) {
       throw httpError(402, `${body.resolution}p exports need a higher plan (yours allows up to ${usage.maxExportHeight}p)`);
     }
     const watermark = usage.watermarkRequired ? WATERMARK_TEXT : (body.watermark ?? null);
-    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, intro: body.clipId ? body.intro : null, watermark };
+    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, intro: body.clipId ? body.intro : null, watermark, segments: body.segments, items: body.items, wordEdits: body.wordEdits, offTracks: body.offTracks };
     const exp = await prisma.export.create({
       data: {
         projectId: project.id,

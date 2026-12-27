@@ -31,6 +31,26 @@ export const captionStyleSchema = z.object({
   autoEmoji: z.boolean(),
 });
 
+const ms = z.number().int().nonnegative().max(24 * 3600_000);
+const itemBase = { id: z.string().min(1).max(64), track: z.number().int().min(0).max(50), startMs: ms, endMs: ms };
+const colour = z.string().max(64);
+const volume = z.number().min(0).max(2);
+const unit = z.number().min(0).max(1);
+
+/** core/timeline Segment. */
+export const segmentSchema = z.object({ id: z.string().min(1).max(64), startMs: ms, endMs: ms, volume, frameX: unit.nullable() }).refine((s) => s.endMs > s.startMs, "A clip must end after it starts");
+
+/** core/timeline TimelineItem. */
+export const itemSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ ...itemBase, kind: z.literal("TEXT"), text: z.string().max(500), x: unit, y: unit, sizePx: z.number().min(12).max(400), color: colour, background: colour.nullable(), fontFamily: z.string().max(80) }),
+    z.object({ ...itemBase, kind: z.literal("OVERLAY"), assetId: z.string().max(64), media: z.enum(["video", "image"]), trimMs: ms, full: z.boolean(), x: unit, y: unit, w: z.number().min(0.05).max(1), opacity: unit, volume }),
+    z.object({ ...itemBase, kind: z.literal("AUDIO"), assetId: z.string().max(64), trimMs: ms, volume }),
+  ])
+  .refine((i) => i.endMs > i.startMs, "An item must end after it starts");
+
+const wordEdits = z.record(z.string().max(64), z.string().max(120));
+
 export const exportRequestSchema = z.object({
   projectId: z.string(),
   clipId: z.string().nullish(),
@@ -41,7 +61,12 @@ export const exportRequestSchema = z.object({
   layout: z.enum(["SINGLE_SPEAKER", "SPLIT_SCREEN", "GRID"]).default("SINGLE_SPEAKER"),
   burnCaptions: z.boolean().default(true),
   style: captionStyleSchema.optional(),
-  /** Active cut ranges in source time (the editor's EDL). */
+  /** The editor's timeline: pieces of the source in playing order, and what sits on top. */
+  segments: z.array(segmentSchema).min(1, "The timeline is empty").max(5000).optional(),
+  items: z.array(itemSchema).max(500).default([]),
+  wordEdits: wordEdits.default({}),
+  offTracks: z.array(z.string().max(24)).max(200).default([]),
+  /** Parts to leave out, in source time (the Clipper, which has no timeline). Ignored with `segments`. */
   cuts: z.array(range).max(5000).default([]),
   /** A line played before the clip (its hook), in source time. */
   intro: range.nullish(),
@@ -51,7 +76,22 @@ export const exportRequestSchema = z.object({
 export type ExportRequest = z.infer<typeof exportRequestSchema>;
 
 /** What the worker reads from Export.settings. */
-export type ExportSettings = Pick<ExportRequest, "aspectRatio" | "layout" | "style" | "cuts" | "intro" | "watermark">;
+export type ExportSettings = Pick<ExportRequest, "aspectRatio" | "layout" | "style" | "cuts" | "intro" | "watermark" | "segments"> &
+  Partial<Pick<ExportRequest, "items" | "wordEdits" | "offTracks">>;
+
+/** What the editor saves (core/timeline EditorDoc). An empty main track is allowed: people do clear it. */
+export const editorDocSchema = z.object({
+  version: z.literal(1),
+  segments: z.array(segmentSchema).max(5000),
+  items: z.array(itemSchema).max(500),
+  wordEdits,
+  style: captionStyleSchema,
+  captions: z.boolean(),
+  aspectRatio: exportRequestSchema.shape.aspectRatio.unwrap(),
+  layout: exportRequestSchema.shape.layout.unwrap(),
+  watermark: z.boolean(),
+  offTracks: z.array(z.string().max(24)).max(200),
+});
 
 /** Changes to a clip made in the Clipper. */
 export const MIN_CLIP_MS = 1000;

@@ -12,7 +12,7 @@ x-env: &env
   REDIS_URL: redis://redis:6379
   ML_SERVICE_URL: http://ml:8001
   STORAGE_DRIVER: s3
-  AUTH_MODE: clerk
+  AUTH_MODE: accounts
 
 services:
   caddy:

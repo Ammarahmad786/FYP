@@ -60,8 +60,7 @@ CMD ["npx", "tsx", "apps/worker/src/main.ts"]
 # ── Web (self-hosted alternative to Vercel) ───────────────────────────────────────────────────
 FROM source AS web-build
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000
-ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
-ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY} \
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_OUTPUT=standalone NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w web
 

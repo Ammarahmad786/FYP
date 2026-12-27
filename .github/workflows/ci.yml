@@ -54,8 +54,9 @@ jobs:
       - run: uv sync --frozen
       - run: uv run python -c "import app.main, app.faces, app.asr; print('imports ok')"
 
+  # Only once there is a server to run them (the DEPLOY_HOST variable).
   images:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
     needs: [test, ml]
     runs-on: ubuntu-latest
     permissions:
@@ -87,7 +88,6 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/creatorsync-${{ matrix.name }}:${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_API_URL=${{ vars.API_PUBLIC_URL }}
-            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 

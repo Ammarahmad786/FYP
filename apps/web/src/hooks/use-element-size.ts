@@ -10,6 +10,8 @@ export function useElementSize<T extends HTMLElement>() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Measured at once, so the first paint already has a size.
+    setSize({ width: el.clientWidth, height: el.clientHeight });
     const ro = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       setSize((s) => (s.width === width && s.height === height ? s : { width, height }));

@@ -9,10 +9,13 @@ import { Slider } from "@/components/ui/slider";
 import { lastStartedIndex } from "@creatorsync/core/captions/paging";
 import { spaceBetween } from "@creatorsync/core/captions/spacing";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
-import { isWordCut } from "@creatorsync/core/edl";
+import { locate } from "@creatorsync/core/timeline";
+import { isCovered } from "@/lib/editor/store";
 import { formatClock } from "@/lib/format";
-import type { Range, Speaker, Word } from "@creatorsync/core/types";
+import type { Speaker, Word } from "@creatorsync/core/types";
 import { cn } from "@/lib/utils";
+
+const report = (n: number, what: string) => (n ? toast.success(`Removed ${n} ${what}${n === 1 ? "" : "s"}`) : toast(`No ${what}s to remove`));
 
 interface Turn {
   speaker: string;
@@ -24,19 +27,20 @@ export function TranscriptEditor() {
   const store = useEditorStore();
   const words = useEditor((s) => s.project.words);
   const speakers = useEditor((s) => s.project.speakers);
-  const ranges = useEditor((s) => s.ranges);
-  const cutCount = useEditor((s) => s.cuts.length);
+  const segments = useEditor((s) => s.doc.segments);
+  const edits = useEditor((s) => s.doc.wordEdits);
+  const durationMs = useEditor((s) => s.project.durationMs);
   const selection = useEditor((s) => s.selection);
   const isPlaying = useEditor((s) => s.isPlaying);
-  const active = useEditor((s) => lastStartedIndex(s.project.words, s.currentTimeMs));
-  const { setSelection, deleteSelection, removeFillers, removeSilences, restoreAll, play } = store.getState();
+  const active = useEditor((s) => lastStartedIndex(s.project.words, locate(s.doc.segments, s.currentTimeMs)?.sourceMs ?? -1));
+  const { setSelection, deleteSelection, removeFillers, removeSilences, restoreAll, playSource } = store.getState();
 
   const [silenceSec, setSilenceSec] = useState(0.4);
   const dragging = useRef(false);
   const container = useRef<HTMLDivElement>(null);
 
   const turns = useMemo(() => speakerTurns(words), [words]);
-  const cutFlags = useMemo(() => words.map((w) => isWordCut(ranges, w)), [words, ranges]);
+  const cutFlags = useMemo(() => words.map((w) => !isCovered(segments, (w.startMs + w.endMs) / 2)), [words, segments]);
   const fillersLeft = words.filter((w, i) => w.isFiller && !cutFlags[i]).length;
   const sel = selection ? { lo: Math.min(selection.anchor, selection.focus), hi: Math.max(selection.anchor, selection.focus) } : null;
 
@@ -62,12 +66,12 @@ export function TranscriptEditor() {
       }
       if (cutFlags[i]) {
         s.restoreWord(i);
-        toast("Restored cut", { description: `“${words[i].text}” and the rest of its cut are back in the edit.` });
+        toast("Restored cut", { description: `“${words[i].text}” and what was cut with it are back on the timeline.` });
         return;
       }
       dragging.current = true;
       s.setSelection({ anchor: i, focus: i });
-      s.seek(words[i].startMs);
+      s.seekSource(words[i].startMs);
     },
     [store, cutFlags, words],
   );
@@ -88,14 +92,14 @@ export function TranscriptEditor() {
             size="xs"
             variant="outline"
             disabled={!fillersLeft}
-            onClick={() => toast.success(`Removed ${removeFillers()} filler words`)}
+            onClick={() => report(removeFillers(), "filler word")}
           >
             <Eraser /> Remove fillers{fillersLeft ? ` (${fillersLeft})` : ""}
           </Button>
-          <Button size="xs" variant="outline" onClick={() => toast.success(`Cut ${removeSilences(silenceSec * 1000)} pauses longer than ${silenceSec.toFixed(1)}s`)}>
+          <Button size="xs" variant="outline" onClick={() => report(removeSilences(silenceSec * 1000), "pause")}>
             <Scissors /> Cut pauses &gt; {silenceSec.toFixed(1)}s
           </Button>
-          {cutCount > 0 && (
+          {!(segments.length === 1 && segments[0].startMs === 0 && segments[0].endMs === durationMs) && (
             <Button size="xs" variant="ghost" onClick={() => restoreAll()}>
               <RotateCcw /> Restore all
             </Button>
@@ -109,12 +113,12 @@ export function TranscriptEditor() {
 
       {/* Floats over the text so selecting a word never shifts the transcript under the cursor. */}
       {sel && (
-        <div className="absolute inset-x-3 bottom-10 z-10 flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-popover/95 px-3 py-1.5 text-xs shadow-xl backdrop-blur">
+        <div className="absolute inset-x-3 bottom-10 z-10 flex items-center gap-1.5 rounded-lg border border-primary/40 bg-popover/95 px-3 py-1.5 text-xs shadow-xl backdrop-blur">
 
           <span className="mr-auto">
             {sel.hi - sel.lo + 1} word{sel.hi > sel.lo ? "s" : ""} selected
           </span>
-          <Button size="xs" variant="ghost" onClick={() => play({ startMs: words[sel.lo].startMs, endMs: words[sel.hi].endMs })}>
+          <Button size="xs" variant="ghost" onClick={() => playSource({ startMs: words[sel.lo].startMs, endMs: words[sel.hi].endMs })}>
             <Play /> Play
           </Button>
           <Button size="xs" variant="destructive" onClick={deleteSelection}>
@@ -138,7 +142,7 @@ export function TranscriptEditor() {
               active={active >= turn.from && active <= turn.to ? active : -1}
               selLo={sel && sel.hi >= turn.from && sel.lo <= turn.to ? sel.lo : -1}
               selHi={sel && sel.hi >= turn.from && sel.lo <= turn.to ? sel.hi : -1}
-              ranges={ranges}
+              edits={edits}
               onWordDown={onWordDown}
               onWordEnter={onWordEnter}
             />
@@ -160,36 +164,38 @@ interface ParagraphProps {
   active: number;
   selLo: number;
   selHi: number;
-  ranges: Range[];
+  edits: Record<string, string>;
   onWordDown: (e: React.PointerEvent, i: number) => void;
   onWordEnter: (i: number) => void;
 }
 
 // Memoised per speaker turn: during playback only the paragraph holding the active word re-renders.
 const Paragraph = memo(
-  function Paragraph({ turn, words, speaker, cutFlags, active, selLo, selHi, onWordDown, onWordEnter }: ParagraphProps) {
+  function Paragraph({ turn, words, speaker, cutFlags, edits, active, selLo, selHi, onWordDown, onWordEnter }: ParagraphProps) {
     const items = [];
     for (let i = turn.from; i <= turn.to; i++) {
       const w = words[i];
       const cut = cutFlags[i];
+      const hidden = edits[w.id] === "";
       items.push(
         <span
           key={w.id}
           data-index={i}
           onPointerDown={(e) => onWordDown(e, i)}
           onPointerEnter={() => onWordEnter(i)}
-          title={cut ? "Click to restore" : w.isFiller ? "Filler word" : undefined}
+          title={cut ? "Click to restore" : hidden ? "Hidden in captions" : w.isFiller ? "Filler word" : undefined}
           className={cn(
             "cursor-pointer rounded-[3px] px-[1px] transition-colors",
             cut && "text-muted-foreground/50 line-through decoration-red-400/70",
             !cut && w.isFiller && "underline decoration-amber-400/70 decoration-wavy underline-offset-4",
             !cut && w.confidence < 0.8 && !w.isFiller && "decoration-dotted",
-            i === active && !cut && "bg-primary/35 text-white",
-            i >= selLo && i <= selHi && "bg-sky-500/30",
+            hidden && "opacity-50",
+            i === active && !cut && "bg-primary/35 text-foreground",
+            i >= selLo && i <= selHi && "bg-primary/30",
             !cut && "hover:bg-muted",
           )}
         >
-          {w.text}
+          {edits[w.id] || w.text}
         </span>,
         // No space inside Japanese, Chinese, Thai… (still one span per word, for click-to-seek).
         i < turn.to && spaceBetween(w.text, words[i + 1].text) ? " " : null,
@@ -211,7 +217,8 @@ const Paragraph = memo(
     a.active === b.active &&
     a.selLo === b.selLo &&
     a.selHi === b.selHi &&
-    a.ranges === b.ranges &&
+    a.cutFlags === b.cutFlags &&
+    a.edits === b.edits &&
     a.words === b.words &&
     a.onWordDown === b.onWordDown,
 );

@@ -36,10 +36,20 @@ const schema = z.object({
   ANTHROPIC_API_KEY: z.string().default(""),
   ANTHROPIC_MODEL: z.string().default("claude-opus-5-5"),
 
-  // "dev" signs every request in as the seeded dev user; "clerk" verifies Clerk session tokens.
-  AUTH_MODE: z.enum(["dev", "clerk"]).default("dev"),
-  CLERK_SECRET_KEY: z.string().default(""),
-  CLERK_JWT_KEY: z.string().default(""),
+  // "accounts": real sign-in (email + password, Google). "dev": every request is the seeded dev user.
+  AUTH_MODE: z.enum(["accounts", "dev"]).default("accounts"),
+  /** Signs session cookies. Falls back to SIGNING_SECRET. */
+  AUTH_SECRET: z.string().default(""),
+  /** Parent domain shared by the web app and the API in production, e.g. creatorsync.app. */
+  COOKIE_DOMAIN: z.string().default(""),
+  GOOGLE_CLIENT_ID: z.string().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().default(""),
+  /** The administrator, created on API start when both are set. */
+  ADMIN_EMAIL: z.string().default(""),
+  ADMIN_PASSWORD: z.string().default(""),
+  /** smtp://user:password@host:587; password-reset emails go to the API log without it (dev only). */
+  SMTP_URL: z.string().default(""),
+  MAIL_FROM: z.string().default("CreatorSync <no-reply@creatorsync.local>"),
 
   STRIPE_SECRET_KEY: z.string().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().default(""),
@@ -61,7 +71,7 @@ function assertProductionSafe(e: Env) {
     e.AUTH_MODE === "dev" && "AUTH_MODE=dev",
     e.STORAGE_DRIVER === "local" && "STORAGE_DRIVER=local",
     e.SIGNING_SECRET === "change-me" && "default SIGNING_SECRET",
-    e.AUTH_MODE === "clerk" && !e.CLERK_SECRET_KEY && !e.CLERK_JWT_KEY && "missing CLERK_SECRET_KEY/CLERK_JWT_KEY",
+    !!e.AUTH_SECRET && e.AUTH_SECRET.length < 32 && "AUTH_SECRET shorter than 32 characters",
   ].filter(Boolean);
   if (problems.length) throw new Error(`Unsafe production configuration: ${problems.join(", ")}`);
 }

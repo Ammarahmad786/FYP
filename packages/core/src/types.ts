@@ -1,6 +1,8 @@
 // Domain types shared by the editor, API, workers and renderer. Field names and enum values
 // mirror packages/db/prisma/schema.prisma.
 
+import type { EditorDoc, ProjectAsset } from "./timeline";
+
 export type AspectRatio = "LANDSCAPE_16_9" | "PORTRAIT_9_16" | "SQUARE_1_1" | "PORTRAIT_4_5";
 export type CaptionPreset = "HORMOZI" | "KARAOKE" | "MINIMALIST" | "CYBERPUNK" | "BOLD_POP" | "CUSTOM";
 export type CaptionAnimation = "NONE" | "POP" | "BOUNCE" | "KARAOKE_FILL" | "TYPEWRITER" | "FADE";
@@ -100,23 +102,6 @@ export interface Clip extends Range {
   layoutReason?: string;
 }
 
-export interface StockAsset {
-  id: string;
-  label: string;
-  tags: string[];
-  gradient: [string, string];
-  durationMs: number;
-}
-
-export interface Overlay extends Range {
-  id: string;
-  type: "BROLL" | "EMOJI";
-  origin: "AI" | "MANUAL";
-  label: string;
-  gradient?: [string, string];
-  emoji?: string;
-}
-
 export interface BrandKit {
   id: string;
   name: string;
@@ -159,6 +144,10 @@ export interface ProjectData {
   status?: ProjectStatus;
   media?: ProjectMedia;
   jobs?: JobSummary[];
+  /** The saved timeline; null until the project is first edited. */
+  editor?: { doc: EditorDoc | null; revision: number };
+  /** Pictures, videos and sounds uploaded to use in this project. */
+  assets?: ProjectAsset[];
   /** Set on a dubbed copy: the project it was translated from. */
   dubOf?: { id: string; name: string; language: string } | null;
   /** Dubbed copies of this project. */

@@ -1,19 +1,20 @@
-// Request identity. AUTH_MODE=clerk verifies the Clerk session JWT (Authorization: Bearer, or
-// ?token= for EventSource, which cannot set headers) and provisions a user + personal workspace on
-// first sight. AUTH_MODE=dev resolves every request to the seeded dev user and is refused in
-// production by the config check.
+// Request identity. AUTH_MODE=accounts reads the Better Auth session cookie; AUTH_MODE=dev resolves
+// every request to the seeded dev user and is refused in production by the config check.
 
-import { createClerkClient, verifyToken } from "@clerk/backend";
+import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { ensurePersonalWorkspace } from "@creatorsync/backend/accounts";
+import { auth } from "@creatorsync/backend/auth";
 import { env } from "@creatorsync/backend/config";
-import { prisma, type WorkspaceRole } from "@creatorsync/db";
+import { prisma, type UserRole, type WorkspaceRole } from "@creatorsync/db";
 
 export interface Principal {
   userId: string;
   email: string;
   workspaceId: string;
   role: WorkspaceRole;
+  /** Platform administrator: no plan limits, and access to /v1/admin. */
+  isAdmin: boolean;
 }
 
 declare module "fastify" {
@@ -24,57 +25,35 @@ declare module "fastify" {
 
 const DEV_AUTH_ID = "dev-user";
 const RANK: Record<WorkspaceRole, number> = { VIEWER: 0, EDITOR: 1, ADMIN: 2 };
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function bearerToken(req: FastifyRequest): string | null {
-  const header = req.headers.authorization;
-  if (header?.startsWith("Bearer ")) return header.slice(7);
-  const q = (req.query as { token?: unknown } | undefined)?.token;
-  return typeof q === "string" ? q : null;
+interface CurrentUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: UserRole;
+  suspendedAt: Date | null;
 }
 
-/** Verifies a Clerk session token; returns the Clerk user id, or null for any invalid token. */
-export async function verifyClerkToken(token: string): Promise<string | null> {
-  const e = env();
-  try {
-    // Resolves to the claims and throws on any failure (expired, wrong signer, wrong origin).
-    const claims = await verifyToken(token, {
-      ...(e.CLERK_JWT_KEY ? { jwtKey: e.CLERK_JWT_KEY } : { secretKey: e.CLERK_SECRET_KEY }),
-      authorizedParties: e.WEB_ORIGIN.split(","),
-    });
-    return (claims as { sub?: string }).sub ?? null;
-  } catch {
-    return null;
-  }
-}
-
-let clerk: ReturnType<typeof createClerkClient> | null = null;
-
-/** Local user row for a Clerk id; profile fields are fetched from Clerk only on first sign-in. */
-async function upsertClerkUser(authId: string) {
-  const existing = await prisma.user.findUnique({ where: { authId } });
-  if (existing) return existing;
-  clerk ??= createClerkClient({ secretKey: env().CLERK_SECRET_KEY });
-  const profile = await clerk.users.getUser(authId);
-  const email = profile.primaryEmailAddress?.emailAddress ?? profile.emailAddresses[0]?.emailAddress ?? `${authId}@users.clerk`;
-  const name = [profile.firstName, profile.lastName].filter(Boolean).join(" ") || null;
-  return prisma.user.upsert({
-    where: { authId },
-    create: { authId, email, name, avatarUrl: profile.imageUrl },
-    update: {},
-  });
-}
-
-async function resolveUser(req: FastifyRequest) {
+async function resolveUser(req: FastifyRequest): Promise<CurrentUser | null> {
   if (env().AUTH_MODE === "dev") return prisma.user.findUnique({ where: { authId: DEV_AUTH_ID } });
-  const token = bearerToken(req);
-  if (!token) return null;
-  const authId = await verifyClerkToken(token);
-  return authId ? upsertClerkUser(authId) : null;
+  const session = await auth().api.getSession({ headers: fromNodeHeaders(req.headers) });
+  // Role and suspension are read fresh, so a change by an administrator applies to the next request.
+  return session ? prisma.user.findUnique({ where: { id: session.user.id } }) : null;
+}
+
+/** Cookies are sent by any page on a sibling site, so writes must come from our own web app. */
+export function foreignOrigin(req: Pick<FastifyRequest, "method" | "headers">): boolean {
+  if (SAFE_METHODS.has(req.method)) return false;
+  const origin = req.headers.origin;
+  return !!origin && !env().WEB_ORIGIN.split(",").includes(origin);
 }
 
 export async function authenticate(req: FastifyRequest, reply: FastifyReply) {
+  if (foreignOrigin(req)) return reply.code(403).send({ error: "Request from an unknown site" });
   const user = await resolveUser(req);
-  if (!user) return reply.code(401).send({ error: "Unauthenticated" });
+  if (!user) return reply.code(401).send({ error: "Please sign in" });
+  if (user.suspendedAt) return reply.code(403).send({ error: "This account is suspended. Contact support." });
   await ensurePersonalWorkspace(prisma, user);
 
   const wanted = req.headers["x-workspace-id"];
@@ -83,11 +62,16 @@ export async function authenticate(req: FastifyRequest, reply: FastifyReply) {
     orderBy: { joinedAt: "asc" },
   });
   if (!membership) return reply.code(403).send({ error: "No access to this workspace" });
-  req.principal = { userId: user.id, email: user.email, workspaceId: membership.workspaceId, role: membership.role };
+  req.principal = { userId: user.id, email: user.email, workspaceId: membership.workspaceId, role: membership.role, isAdmin: user.role === "ADMIN" };
 }
 
 export function requireRole(req: FastifyRequest, role: WorkspaceRole) {
   if (RANK[req.principal.role] < RANK[role]) {
     throw Object.assign(new Error(`Requires ${role} role`), { statusCode: 403 });
   }
+}
+
+/** Platform administrators only. Hidden from everyone else rather than announced. */
+export async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
+  if (!req.principal?.isAdmin) return reply.code(404).send({ error: "Not found" });
 }

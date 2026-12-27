@@ -23,7 +23,7 @@ export const PLANS: Record<PlanTier, Plan> = {
     includedSeconds: 10 * 60,
     maxExportHeight: 720,
     watermarkRequired: true,
-    features: ["10 upload minutes / month", "720p exports", "AI clips & captions", "CreatorSync watermark"],
+    features: ["10 upload minutes a month", "Full timeline editor", "AI clips and captions", "720p exports", "CreatorSync watermark"],
   },
   PRO: {
     tier: "PRO",
@@ -32,7 +32,7 @@ export const PLANS: Record<PlanTier, Plan> = {
     includedSeconds: 60 * 60,
     maxExportHeight: 2160,
     watermarkRequired: false,
-    features: ["60 upload minutes / month", "Up to 4K exports", "No watermark", "AI dubbing with lip sync", "Custom fonts & brand kit"],
+    features: ["60 upload minutes a month", "AI dubbing with lip sync", "Exports up to 4K", "No watermark", "Everything in Free"],
   },
   BUSINESS: {
     tier: "BUSINESS",
@@ -41,7 +41,7 @@ export const PLANS: Record<PlanTier, Plan> = {
     includedSeconds: 300 * 60,
     maxExportHeight: 2160,
     watermarkRequired: false,
-    features: ["300 upload minutes / month", "Up to 4K exports", "AI dubbing with lip sync", "Team workspaces", "Priority rendering"],
+    features: ["300 upload minutes a month", "AI dubbing with lip sync", "Exports up to 4K", "No watermark", "Everything in Pro"],
   },
   ENTERPRISE: {
     tier: "ENTERPRISE",
@@ -50,9 +50,12 @@ export const PLANS: Record<PlanTier, Plan> = {
     includedSeconds: null,
     maxExportHeight: 2160,
     watermarkRequired: false,
-    features: ["Unlimited upload minutes", "Up to 4K exports", "SSO & audit log", "Dedicated support"],
+    features: ["Unlimited upload minutes", "AI dubbing with lip sync", "Exports up to 4K", "No watermark"],
   },
 };
+
+/** Plans people can choose themselves. Enterprise is given by an administrator. */
+export const PUBLIC_PLANS: PlanTier[] = ["FREE", "PRO", "BUSINESS"];
 
 export const PLAN_ORDER: PlanTier[] = ["FREE", "PRO", "BUSINESS", "ENTERPRISE"];
 

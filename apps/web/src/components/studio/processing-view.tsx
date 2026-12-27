@@ -80,18 +80,9 @@ export function ProcessingView({ project }: { project: ProjectData }) {
       });
     };
 
-    // Opening the stream needs the session token, which is async.
-    let source: EventSource | null = null;
-    let closed = false;
-    void projectEvents(project.id).then((es) => {
-      if (closed) return es.close();
-      source = es;
-      listen(es);
-    });
-    return () => {
-      closed = true;
-      source?.close();
-    };
+    const source = projectEvents(project.id);
+    listen(source);
+    return () => source.close();
   }, [project.id, router]);
 
   const done = STEPS.filter((s) => jobs[s.step]?.status === "COMPLETED").length;
@@ -137,9 +128,9 @@ export function ProcessingView({ project }: { project: ProjectData }) {
               <li key={step} className="rounded-lg border p-3 text-sm">
                 <div className="flex items-center gap-2.5">
                   {status === "COMPLETED" ? (
-                    <Check className="size-4 text-emerald-400" />
+                    <Check className="size-4 text-emerald-600" />
                   ) : status === "FAILED" ? (
-                    <AlertTriangle className="size-4 text-red-400" />
+                    <AlertTriangle className="size-4 text-destructive" />
                   ) : status === "ACTIVE" ? (
                     <Loader2 className="size-4 animate-spin text-primary" />
                   ) : (
@@ -148,7 +139,7 @@ export function ProcessingView({ project }: { project: ProjectData }) {
                   <span className={cn(status === "QUEUED" && "text-muted-foreground")}>{label}</span>
                   {status === "ACTIVE" && <span className="ml-auto font-mono text-xs text-muted-foreground tabular-nums">{j?.progress ?? 0}%</span>}
                 </div>
-                {j?.error && <p className="mt-1.5 pl-6.5 text-xs break-words text-red-300/90">{j.error}</p>}
+                {j?.error && <p className="mt-1.5 pl-6.5 text-xs break-words text-destructive">{j.error}</p>}
               </li>
             );
           })}

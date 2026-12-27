@@ -8,7 +8,7 @@
 # .env.example); the defaults below are for local use only.
 
 x-backend-env: &backend-env
-  # A local demo without Clerk keys: NODE_ENV=development AUTH_MODE=dev docker compose up
+  # Without sign-in, for a quick look: NODE_ENV=development AUTH_MODE=dev docker compose up
   NODE_ENV: ${NODE_ENV:-production}
   DATABASE_URL: postgresql://creatorsync:creatorsync@postgres:5432/creatorsync
   REDIS_URL: redis://redis:6379
@@ -29,9 +29,15 @@ x-backend-env: &backend-env
   DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
-  AUTH_MODE: ${AUTH_MODE:-clerk}
-  CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
-  CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
+  AUTH_MODE: ${AUTH_MODE:-accounts}
+  AUTH_SECRET: ${AUTH_SECRET:-}
+  COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  SMTP_URL: ${SMTP_URL:-}
+  MAIL_FROM: ${MAIL_FROM:-CreatorSync <no-reply@creatorsync.local>}
   STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
   STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
   STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-}
@@ -134,9 +140,7 @@ services:
       target: web
       args:
         NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:-http://localhost:4000}
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
     environment:
-      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       # Server components reach the API over the Compose network; browsers use the published port.
       API_INTERNAL_URL: http://api:4000
     ports: ["3000:3000"]

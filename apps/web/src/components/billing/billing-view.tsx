@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Check, ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { Progress } from "@/components/ui/progress";
 import { refreshMe, useMe } from "@/hooks/use-me";
 import { getTransactions, openPortal, startCheckout } from "@/lib/api";
 import { minutes, shortDate } from "@/lib/billing-format";
-import { PLAN_ORDER, PLANS, type PlanTier } from "@creatorsync/core/plans";
+import { PLANS, PUBLIC_PLANS } from "@creatorsync/core/plans";
+import { PaymentsOff, PlanCard } from "./plan-card";
 import { cn } from "@/lib/utils";
 
 const REASON_LABEL: Record<string, string> = {
@@ -59,12 +60,20 @@ export function BillingView() {
 
   if (!me) return <div className="mt-8 h-40 animate-pulse rounded-xl border bg-muted/20" />;
   const { usage } = me;
+  if (usage.admin) {
+    return (
+      <section className="mt-8 rounded-2xl border bg-card p-6">
+        <h2 className="text-lg font-semibold">Administrator</h2>
+        <p className="mt-1 text-sm text-muted-foreground">You have every feature without limits, and no subscription to manage. {minutes(usage.usedSeconds)} minutes processed so far.</p>
+      </section>
+    );
+  }
   const admin = me.workspace.role === "ADMIN";
   const used = usage.includedSeconds === null ? usage.usedSeconds : Math.max(0, usage.includedSeconds - usage.availableSeconds);
 
   return (
     <div className="mt-8 space-y-10">
-      <section className="grid gap-4 rounded-xl border bg-card p-5 md:grid-cols-[1fr_auto] md:items-center">
+      <section className="grid gap-4 rounded-2xl border bg-card p-6 md:grid-cols-[1fr_auto] md:items-center">
         <div>
           <div className="flex items-center gap-2">
             <span className="text-lg font-semibold">{PLANS[usage.plan].name}</span>
@@ -93,28 +102,19 @@ export function BillingView() {
         )}
       </section>
 
-      {!me.billingEnabled && (
-        <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
-          Stripe isn&apos;t configured on this server (set <code>STRIPE_SECRET_KEY</code> and the price ids), so plans can&apos;t be purchased here.
-        </p>
-      )}
+      {!me.billingEnabled && <PaymentsOff />}
 
       <section>
         <h2 className="text-sm font-medium text-muted-foreground">Plans</h2>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {PLAN_ORDER.map((tier) => (
-            <PlanCard
-              key={tier}
-              tier={tier}
-              current={usage.plan === tier}
-              busy={busy === tier}
-              disabled={!me.billingEnabled || !admin || usage.hasBillingAccount}
-              onChoose={() =>
-                tier === "ENTERPRISE"
-                  ? (window.location.href = "mailto:sales@creatorsync.app?subject=CreatorSync%20Enterprise")
-                  : go(tier, () => startCheckout(tier as Exclude<PlanTier, "FREE">))
-              }
-            />
+        <div className="mt-3 grid gap-4 lg:grid-cols-3">
+          {PUBLIC_PLANS.map((tier) => (
+            <PlanCard key={tier} tier={tier} current={usage.plan === tier}>
+              {tier !== "FREE" && usage.plan !== tier && !usage.hasBillingAccount && (
+                <Button className="h-10 w-full" variant={tier === "PRO" ? "default" : "outline"} disabled={!me.billingEnabled || !admin || !!busy} onClick={() => go(tier, () => startCheckout(tier))}>
+                  {busy === tier && <Loader2 className="animate-spin" />} Upgrade to {PLANS[tier].name}
+                </Button>
+              )}
+            </PlanCard>
           ))}
         </div>
         {usage.hasBillingAccount && <p className="mt-2 text-xs text-muted-foreground">To switch plans, use Manage subscription.</p>}
@@ -122,7 +122,7 @@ export function BillingView() {
 
       <section>
         <h2 className="text-sm font-medium text-muted-foreground">Credit history</h2>
-        <div className="mt-3 overflow-hidden rounded-xl border">
+        <div className="mt-3 overflow-hidden rounded-xl border bg-card">
           <table className="w-full text-sm">
             <thead className="bg-muted/30 text-left text-xs text-muted-foreground">
               <tr>
@@ -154,7 +154,7 @@ export function BillingView() {
                     {REASON_LABEL[t.reason] ?? t.reason}
                     {t.note && <span className="text-muted-foreground"> · {t.note}</span>}
                   </td>
-                  <td className={cn("px-3 py-2 text-right font-mono tabular-nums", t.deltaSeconds > 0 ? "text-emerald-400" : t.deltaSeconds < 0 ? "text-foreground" : "text-muted-foreground")}>
+                  <td className={cn("px-3 py-2 text-right font-mono tabular-nums", t.deltaSeconds > 0 ? "text-emerald-700" : t.deltaSeconds < 0 ? "text-foreground" : "text-muted-foreground")}>
                     {t.deltaSeconds > 0 ? "+" : t.deltaSeconds < 0 ? "−" : ""}
                     {minutes(Math.abs(t.deltaSeconds))} min
                   </td>
@@ -165,35 +165,6 @@ export function BillingView() {
           </table>
         </div>
       </section>
-    </div>
-  );
-}
-
-function PlanCard({ tier, current, busy, disabled, onChoose }: { tier: PlanTier; current: boolean; busy: boolean; disabled: boolean; onChoose: () => void }) {
-  const plan = PLANS[tier];
-  return (
-    <div className={cn("flex flex-col rounded-xl border bg-card p-4", current && "border-primary/60 ring-1 ring-primary/30")}>
-      <div className="flex items-center justify-between">
-        <span className="font-semibold">{plan.name}</span>
-        {current && <Badge>Current</Badge>}
-      </div>
-      <div className="mt-2 text-2xl font-semibold tabular-nums">
-        {plan.priceUsd === null ? "Custom" : `$${plan.priceUsd}`}
-        {plan.priceUsd ? <span className="text-sm font-normal text-muted-foreground"> /month</span> : null}
-      </div>
-      <ul className="mt-4 flex-1 space-y-1.5 text-sm">
-        {plan.features.map((f) => (
-          <li key={f} className="flex gap-2">
-            <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span className="text-muted-foreground">{f}</span>
-          </li>
-        ))}
-      </ul>
-      {tier !== "FREE" && !current && (
-        <Button className="mt-4 w-full" variant={tier === "PRO" ? "default" : "outline"} disabled={(disabled && tier !== "ENTERPRISE") || busy} onClick={onChoose}>
-          {busy && <Loader2 className="animate-spin" />} {tier === "ENTERPRISE" ? "Contact sales" : `Upgrade to ${plan.name}`}
-        </Button>
-      )}
     </div>
   );
 }
