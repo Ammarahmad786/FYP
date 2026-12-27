@@ -11,7 +11,7 @@ export interface CaptionPage {
   words: Word[];
 }
 
-const SENTENCE_END = /[.?!]["')\]]?$/;
+const SENTENCE_END = /[.?!।॥۔؟。！？]["')\]]?$/;
 const MAX_GAP_MS = 900;
 /** How long a page lingers after its last word when nothing follows. */
 const HOLD_MS = 400;

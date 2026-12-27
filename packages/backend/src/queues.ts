@@ -38,6 +38,8 @@ export interface StepData {
   /** Source MediaFile. */
   mediaFileId: string;
   exportId?: string;
+  /** Only looking for clips again: a failure must not mark a finished project as failed. */
+  clipsOnly?: boolean;
 }
 
 export function redisConnection() {
@@ -134,6 +136,32 @@ export async function enqueueIngest(
     await db.processingJob.update({ where: { id: r.id }, data: { bullJobId: r.id } });
   }
   return rows.finalize.id;
+}
+
+/** Looks for clips again in a finished project: finalize_ingest ← analyze_virality. */
+export async function enqueueFindClips(
+  db: PrismaClient,
+  args: { workspaceId: string; projectId: string; mediaFileId: string; requestedById?: string },
+): Promise<string> {
+  const base = { workspaceId: args.workspaceId, projectId: args.projectId, mediaFileId: args.mediaFileId };
+  const { finalize, analyze } = await db.$transaction(async (tx) => {
+    const make = (step: StepName, parentJobId?: string) =>
+      tx.processingJob.create({ data: { ...base, requestedById: args.requestedById, parentJobId, type: STEPS[step].type, queueName: STEPS[step].queue, input: { step } } });
+    const finalize = await make("finalize_ingest");
+    const analyze = await make("analyze_virality", finalize.id);
+    await tx.project.update({ where: { id: args.projectId }, data: { status: "PROCESSING" } });
+    return { finalize, analyze };
+  });
+  const node = (step: StepName, id: string, children?: FlowJob[]): FlowJob => ({
+    name: step,
+    queueName: STEPS[step].queue,
+    data: { step, ...base, clipsOnly: true } satisfies StepData,
+    opts: { ...DEFAULT_JOB_OPTIONS, jobId: id, failParentOnFailure: true },
+    children,
+  });
+  await getFlowProducer().add(node("finalize_ingest", finalize.id, [node("analyze_virality", analyze.id)]));
+  for (const id of [finalize.id, analyze.id]) await db.processingJob.update({ where: { id }, data: { bullJobId: id } });
+  return finalize.id;
 }
 
 /**

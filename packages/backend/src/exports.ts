@@ -43,10 +43,30 @@ export const exportRequestSchema = z.object({
   style: captionStyleSchema.optional(),
   /** Active cut ranges in source time (the editor's EDL). */
   cuts: z.array(range).max(5000).default([]),
+  /** A line played before the clip (its hook), in source time. */
+  intro: range.nullish(),
   watermark: z.string().max(60).nullish(),
 });
 
 export type ExportRequest = z.infer<typeof exportRequestSchema>;
 
 /** What the worker reads from Export.settings. */
-export type ExportSettings = Pick<ExportRequest, "aspectRatio" | "layout" | "style" | "cuts" | "watermark">;
+export type ExportSettings = Pick<ExportRequest, "aspectRatio" | "layout" | "style" | "cuts" | "intro" | "watermark">;
+
+/** Changes to a clip made in the Clipper. */
+export const MIN_CLIP_MS = 1000;
+export const MAX_CLIP_MS = 180_000;
+
+export const clipUpdateSchema = z
+  .object({
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().positive(),
+    title: z.string().trim().min(1).max(120),
+    aspectRatio: exportRequestSchema.shape.aspectRatio.unwrap(),
+    removed: z.boolean(),
+  })
+  .partial()
+  .refine((c) => (c.startMs === undefined) === (c.endMs === undefined), "Send both ends of the clip")
+  .refine((c) => c.startMs === undefined || (c.endMs! - c.startMs >= MIN_CLIP_MS && c.endMs! - c.startMs <= MAX_CLIP_MS), "Clips must be 1 second to 3 minutes long");
+
+export type ClipUpdate = z.infer<typeof clipUpdateSchema>;

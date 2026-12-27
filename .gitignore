@@ -10,3 +10,9 @@ __pycache__
 .omc
 .claude/settings.local.json
 services/ml/g2pW
+services/ml/eval/data
+services/ml/eval/results
+services/lips/.venv/
+# Reports handed in separately (this repository is public)
+docs/*.docx
+docs/*.pdf

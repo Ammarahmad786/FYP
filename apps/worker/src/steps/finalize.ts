@@ -6,7 +6,7 @@ import { speakerLabels } from "@creatorsync/core/transcript";
 import type { Word } from "@creatorsync/core/types";
 import { prisma, type MediaFile } from "@creatorsync/db";
 import { getDerived, getSource, loadTranscript, primaryTranscript } from "../lib/media";
-import type { StepHandler } from "../lib/step";
+import { assertRequiredSteps, type StepHandler } from "../lib/step";
 import type { FaceTracksFile } from "./faces";
 
 export interface FaceAnalysis {
@@ -39,7 +39,8 @@ export function speakerFaces(faces: FaceAnalysis): Record<string, FacePosition |
  * Links diarised speakers to faces, picks each clip's layout (single / split / grid, vertical or
  * horizontal) from who talks in it, precomputes its 9:16 camera path, and marks the project READY.
  */
-export const finalizeIngest: StepHandler = async ({ data, scratch, log }) => {
+export const finalizeIngest: StepHandler = async ({ job, data, scratch, log }) => {
+  await assertRequiredSteps(job.id!);
   const source = await getSource(data.mediaFileId);
   const transcript = await primaryTranscript(source.id);
   if (!transcript) throw new Error("No transcript");

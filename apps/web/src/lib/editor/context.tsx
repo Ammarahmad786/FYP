@@ -7,8 +7,17 @@ import { createEditorStore, type EditorState, type EditorStore } from "./store";
 
 const EditorContext = createContext<EditorStore | null>(null);
 
-export function EditorProvider({ project, children }: { project: ProjectData; children: ReactNode }) {
-  const [store] = useState(() => createEditorStore(project));
+export function EditorProvider({ project, clipId, children }: { project: ProjectData; clipId?: string; children: ReactNode }) {
+  const [store] = useState(() => {
+    const store = createEditorStore(project);
+    const clip = project.clips.find((c) => c.id === clipId);
+    if (clip) {
+      store.getState().setActiveClip(clip.id);
+      store.getState().seek(clip.startMs);
+      store.setState({ leftTab: "clips" });
+    }
+    return store;
+  });
   return <EditorContext.Provider value={store}>{children}</EditorContext.Provider>;
 }
 

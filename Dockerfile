@@ -17,7 +17,7 @@ COPY packages/backend/package.json packages/backend/
 COPY packages/db/package.json packages/db/prisma.config.ts packages/db/
 COPY packages/db/prisma packages/db/prisma
 # prisma.config.ts reads DATABASE_URL; `prisma generate` never connects, so any URL will do.
-RUN --mount=type=cache,target=/root/.npm DATABASE_URL=postgresql://build:build@localhost/build npm ci
+RUN --mount=type=cache,target=/root/.npm DATABASE_URL=postgresql://build:build@localhost/build npm ci --fetch-retries=10 --fetch-timeout=900000
 
 FROM deps AS source
 COPY . .
@@ -33,13 +33,13 @@ CMD ["npx", "tsx", "apps/api/src/server.ts"]
 # ── Worker: FFmpeg + libass, fonts, and Chrome Headless Shell for Remotion ────────────────────
 # System packages and the browser come before the source, so editing code doesn't re-download them.
 FROM ${NODE_IMAGE} AS worker-system
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,target=/var/cache/apt apt-get -o Acquire::Retries=10 update && apt-get -o Acquire::Retries=10 install -y --no-install-recommends \
       ffmpeg fonts-noto-color-emoji ca-certificates \
       libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libgbm1 libasound2 libxrandr2 libxkbcommon0 \
       libxfixes3 libxcomposite1 libxdamage1 libpango-1.0-0 libcairo2 libcups2 \
     && rm -rf /var/lib/apt/lists/*
 # Complete Noto fonts so captions render in every script (see apps/worker/src/render/fonts.ts).
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk \
+RUN --mount=type=cache,target=/var/cache/apt apt-get -o Acquire::Retries=10 update && apt-get -o Acquire::Retries=10 install -y --no-install-recommends fonts-noto-core fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 FROM worker-system AS worker-browser

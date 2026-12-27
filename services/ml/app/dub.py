@@ -36,6 +36,10 @@ PIPER_KEY = re.compile(r"^([a-z]{2,3})_([A-Z]{2})-([a-z0-9_]+)-(x_low|low|medium
 # A one-speaker voice reads every person's lines; a pitch shift per speaker keeps them apart.
 VOICE_SEMITONES = [0.0, -3.0, 3.0, -5.0, 5.0, -1.5]
 
+# Piper's randomness in sound and in rhythm. At its defaults (0.667, 0.8) some takes blur short or
+# foreign words, which voice cloning then turns into different words; steadier takes stay clear.
+PIPER_NOISE = 0.333
+
 _lock = threading.Lock()
 
 
@@ -129,13 +133,38 @@ def translate(texts: list[str], source: str, target: str, batch_size: int = 16) 
         bos = tok.convert_tokens_to_ids(target)
         if bos is None or bos == tok.unk_token_id:
             raise ValueError(f"NLLB does not know {target}")
-        tok.src_lang = source
-        done = _translate_ct2(tok, model, pieces, target, batch_size) if not hasattr(model, "generate") else _translate_hf(tok, model, pieces, bos, batch_size)
+        # Speakers mix in English ("Hinglish"): Whisper writes those parts in Latin letters, and NLLB
+        # told they are Hindi copies them through untranslated. Such pieces are translated as English.
+        sources = [_piece_source(p, source) for p in pieces]
+        done = ["" for _ in pieces]
+        for src in sorted(set(sources)):
+            idx = [k for k, s in enumerate(sources) if s == src]
+            if src == target:
+                for k in idx:
+                    done[k] = pieces[k]
+                continue
+            tok.src_lang = src
+            group = [pieces[k] for k in idx]
+            res = _translate_ct2(tok, model, group, target, batch_size) if not hasattr(model, "generate") else _translate_hf(tok, model, group, bos, batch_size)
+            for k, r in zip(idx, res):
+                done[k] = r
     joiner = "" if target in UNSPACED_NLLB else " "
     out = ["" for _ in texts]
     for i, d in zip(owner, done):
         out[i] = f"{out[i]}{joiner}{d}".strip() if out[i] else d
     return out
+
+
+LATIN_LETTER = re.compile(r"[A-Za-z]")
+ANY_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _piece_source(piece: str, source: str) -> str:
+    """eng_Latn for a mostly Latin-letter piece of a non-Latin-script source, else the source."""
+    if source.endswith("_Latn"):
+        return source
+    letters = len(ANY_LETTER.findall(piece))
+    return "eng_Latn" if letters >= 4 and len(LATIN_LETTER.findall(piece)) / letters > 0.6 else source
 
 
 # NLLB-1.3B sometimes writes an ASCII quote where a digit belongs in CJK output ("ヶ月 for 1ヶ月).
@@ -250,7 +279,7 @@ def _speak_piper(text: str, key: str, voice: int, speakers: int, espeak: str | N
         if not text.strip():
             return np.zeros(0, dtype=np.float32), rate
         n = max(speakers, int(getattr(pv.config, "num_speakers", 1) or 1))
-        cfg = SynthesisConfig(speaker_id=_speaker_id(voice, n) if n > 1 else None)
+        cfg = SynthesisConfig(speaker_id=_speaker_id(voice, n) if n > 1 else None, noise_scale=PIPER_NOISE, noise_w_scale=PIPER_NOISE)
         own = pv.config.espeak_voice
         try:
             if espeak:

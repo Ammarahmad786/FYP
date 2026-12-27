@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { exportRequestSchema, type ExportSettings } from "@creatorsync/backend/exports";
+import { clipUpdateSchema, exportRequestSchema, type ExportSettings } from "@creatorsync/backend/exports";
 import { getUsage } from "@creatorsync/backend/credits";
 import { enqueueRender } from "@creatorsync/backend/queues";
 import { WATERMARK_TEXT } from "@creatorsync/core/plans";
@@ -27,7 +27,7 @@ export async function exportRoutes(app: FastifyInstance) {
       throw httpError(402, `${body.resolution}p exports need a higher plan (yours allows up to ${usage.maxExportHeight}p)`);
     }
     const watermark = usage.watermarkRequired ? WATERMARK_TEXT : (body.watermark ?? null);
-    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, watermark };
+    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, intro: body.clipId ? body.intro : null, watermark };
     const exp = await prisma.export.create({
       data: {
         projectId: project.id,
@@ -53,14 +53,33 @@ export async function exportRoutes(app: FastifyInstance) {
     return reply.code(202).send({ exportId: exp.id, jobId });
   });
 
+  // The Clipper: trim, rename, change shape, or remove (and restore) a clip.
+  app.patch<{ Params: { id: string } }>("/v1/clips/:id", async (req) => {
+    requireRole(req, "EDITOR");
+    const { removed, ...changes } = clipUpdateSchema.parse(req.body);
+    const clip = await prisma.clip.findFirst({
+      where: { id: req.params.id, project: { workspaceId: req.principal.workspaceId, deletedAt: null } },
+      include: { sourceMedia: { select: { durationMs: true } } },
+    });
+    if (!clip) throw httpError(404, "Clip not found");
+    if (changes.endMs !== undefined && clip.sourceMedia.durationMs && changes.endMs > clip.sourceMedia.durationMs) throw httpError(400, "The clip ends after the video does");
+    // ACCEPTED keeps an edited clip when the project is processed again; suggestions are replaced.
+    const status = removed ? "REJECTED" : removed === false || clip.status === "SUGGESTED" ? "ACCEPTED" : undefined;
+    await prisma.clip.update({ where: { id: clip.id }, data: { ...changes, ...(status ? { status } : {}) } });
+    return { ok: true };
+  });
+
   app.get<{ Params: { id: string } }>("/v1/exports/:id", async (req) => {
     const exp = await prisma.export.findFirst({
       where: { id: req.params.id, project: { workspaceId: req.principal.workspaceId } },
-      include: { outputMedia: true, jobs: { orderBy: { queuedAt: "desc" }, take: 1 }, project: { select: { name: true } } },
+      include: { outputMedia: true, jobs: { orderBy: { queuedAt: "desc" }, take: 1 }, project: { select: { name: true } }, clip: { select: { title: true, rank: true } } },
     });
     if (!exp) throw httpError(404, "Export not found");
     const job = exp.jobs[0];
-    const name = `${exp.project.name.replace(/[^\w\- ]+/g, "").trim() || "export"}.${EXT[exp.format]}`;
+    // Download headers are ASCII only, so a clip titled in Urdu falls back to the project and its rank.
+    const ascii = (s: string | null | undefined) => (s ?? "").replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim();
+    const projectName = ascii(exp.project.name) || "export";
+    const name = `${exp.clip ? ascii(exp.clip.title) || `${projectName} clip ${exp.clip.rank ?? ""}`.trim() : projectName}.${EXT[exp.format]}`;
     return {
       id: exp.id,
       status: exp.status,

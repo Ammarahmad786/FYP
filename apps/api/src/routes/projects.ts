@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getUsage } from "@creatorsync/backend/credits";
-import { enqueueDub, enqueueIngest, STEPS, type StepName } from "@creatorsync/backend/queues";
+import { enqueueDub, enqueueFindClips, enqueueIngest, STEPS, type StepName } from "@creatorsync/backend/queues";
 import { sourceKey, storage } from "@creatorsync/backend/storage";
 import { DUB_SOURCE_LANGUAGES, dubLanguage } from "@creatorsync/core/dub";
 import { PLAN_ORDER } from "@creatorsync/core/plans";
@@ -140,6 +140,15 @@ export async function projectRoutes(app: FastifyInstance) {
     return { jobId };
   });
 
+  // Look for clips again without transcribing (or dubbing) again.
+  app.post<{ Params: { id: string } }>("/v1/projects/:id/clips", async (req) => {
+    requireRole(req, "EDITOR");
+    const project = await ownedProject(req.params.id, req.principal.workspaceId);
+    if (project.status !== "READY" || !project.sourceMedia) throw httpError(409, "The project has not finished processing");
+    const jobId = await enqueueFindClips(prisma, { workspaceId: project.workspaceId, projectId: project.id, mediaFileId: project.sourceMedia.id, requestedById: req.principal.userId });
+    return { jobId };
+  });
+
   // Translate & dub (Pro): a new project in the target language, linked to this one.
   app.post<{ Params: { id: string } }>("/v1/projects/:id/dub", async (req, reply) => {
     requireRole(req, "EDITOR");
@@ -150,13 +159,18 @@ export async function projectRoutes(app: FastifyInstance) {
     const usage = await getUsage(prisma, req.principal.workspaceId);
     if (PLAN_ORDER.indexOf(usage.plan) < PLAN_ORDER.indexOf("PRO")) throw httpError(402, "AI dubbing is a Pro feature. Upgrade to translate videos.");
 
-    const project = await ownedProject(req.params.id, req.principal.workspaceId);
-    if (project.dubOfId) throw httpError(409, "Dub the original project, not a dubbed copy");
+    // Dubbing a dub starts again from the original video, so quality doesn't drop with each hop.
+    const asked = await ownedProject(req.params.id, req.principal.workspaceId);
+    const project = asked.dubOfId ? await ownedProject(asked.dubOfId, req.principal.workspaceId) : asked;
     if (project.status !== "READY" || !project.sourceMedia) throw httpError(409, "The project has not finished processing");
     const transcript = await prisma.transcript.findFirst({ where: { mediaFileId: project.sourceMedia.id, isPrimary: true }, orderBy: { version: "desc" } });
     if (!transcript || !transcript.wordCount) throw httpError(409, "This video has no speech to translate");
     if (!DUB_SOURCE_LANGUAGES.includes(transcript.language)) throw httpError(409, `Dubbing from "${transcript.language}" is not supported yet`);
-    if (transcript.language === target.code) throw httpError(409, `The video is already in ${target.name}`);
+    if (transcript.language === target.code) {
+      // Back to the original's language: that's the original project itself.
+      if (asked.dubOfId) return reply.code(200).send({ projectId: project.id, existing: true, original: true });
+      throw httpError(409, `The video is already in ${target.name}`);
+    }
 
     // One live dub per language: asking again opens the existing one.
     const existing = await prisma.project.findFirst({ where: { dubOfId: project.id, dubLanguage: target.code, deletedAt: null, status: { not: "FAILED" } } });

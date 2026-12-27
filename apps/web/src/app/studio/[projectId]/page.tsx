@@ -19,15 +19,17 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 export default function StudioPage(props: Props) {
   return (
     <Suspense fallback={<StudioSkeleton />}>
-      <StudioLoader params={props.params} />
+      <StudioLoader params={props.params} searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function StudioLoader({ params }: Pick<Props, "params">) {
+async function StudioLoader({ params, searchParams }: Pick<Props, "params" | "searchParams">) {
   const { projectId } = await params;
+  // "Open in editor" on a Clipper card links here with the clip to select.
+  const { clip } = await searchParams;
   const project = getProject(projectId) ?? (await fetchProject(projectId));
   if (!project) notFound();
   if (project.status && project.status !== "READY") return <ProcessingView project={project} />;
-  return <Studio project={project} />;
+  return <Studio project={project} clipId={typeof clip === "string" ? clip : undefined} />;
 }

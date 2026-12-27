@@ -14,6 +14,7 @@ import os
 from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -33,6 +34,8 @@ class TranscribeRequest(BaseModel):
     model: str | None = None
     diarize: bool = True
     keep_fillers: bool = True
+    # "translate": English words, timed to the original speech (Whisper's speech translation).
+    task: Literal["transcribe", "translate"] = "transcribe"
 
 
 class FacesRequest(BaseModel):
@@ -89,14 +92,15 @@ class LipSyncRequest(BaseModel):
 
 @app.get("/healthz")
 def healthz() -> dict[str, Any]:
-    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lipsync.available(), "voice_clone": voiceclone.available(), "tts": ["piper", "mms"]}
+    lips = lipsync.engine()
+    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lips is not None, "lipsync_engine": lips, "voice_clone": voiceclone.available(), "tts": ["piper", "mms"]}
 
 
 @app.post("/v1/transcribe")
 def transcribe(req: TranscribeRequest) -> StreamingResponse:
     def work(progress: Callable[[float], None]) -> dict[str, Any]:
         with download(req.audio_url, suffix=".flac") as path:
-            return asr.transcribe(path, language=req.language, model_name=req.model, diarize=req.diarize, keep_fillers=req.keep_fillers, progress=progress)
+            return asr.transcribe(path, language=req.language, model_name=req.model, diarize=req.diarize, keep_fillers=req.keep_fillers, task=req.task, progress=progress)
 
     return _stream(work)
 
@@ -129,22 +133,36 @@ def speak(req: SpeakRequest) -> StreamingResponse:
 
     def work(progress: Callable[[float], None]) -> dict[str, Any]:
         targets = _voice_targets(req.reference, {item.voice for item in req.items})
-        out = []
+        spoken = []
         for i, item in enumerate(req.items):
             try:
                 wav, rate = dub.speak(item.text, req.voice.engine, req.voice.model, item.voice, req.voice.speakers, req.voice.espeak, req.voice.romanize)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
-            if wav.size and targets.get(item.voice) is not None:
-                wav, rate = voiceclone.convert(wav, rate, targets[item.voice])
+            spoken.append((item.voice, wav, rate))
+            progress(0.5 * (i + 1) / len(req.items))
+        out = []
+        for i, (voice, wav, rate) in enumerate(spoken):
+            if wav.size and targets.get(voice) is not None:
+                source = _stock_voice(req, voice, [(w, r) for v, w, r in spoken if v == voice and w.size])
+                wav, rate = voiceclone.convert(wav, rate, targets[voice], source)
             out.append({"audio": dub.wav_b64(wav, rate), "duration_ms": round(len(wav) * 1000 / rate)})
-            progress((i + 1) / len(req.items))
+            progress(0.5 + 0.5 * (i + 1) / len(req.items))
         return {"items": out}
 
     return _stream(work)
 
 
 _voice_cache: dict[tuple[str, int], Any] = {}
+_stock_cache: dict[tuple[str, str | None, int], Any] = {}
+
+
+def _stock_voice(req: SpeakRequest, voice: int, lines: list[tuple[Any, int]]) -> Any:
+    """The embedding of the TTS voice itself, from all the lines it speaks in a job's first batch."""
+    key = (req.voice.model, req.voice.espeak, voice)
+    if key not in _stock_cache:
+        _stock_cache[key] = voiceclone.embedding(np.concatenate([w for w, _ in lines]), lines[0][1])
+    return _stock_cache[key]
 
 
 def _voice_targets(ref: VoiceReference | None, voices: set[int]) -> dict[int, Any]:
@@ -171,13 +189,14 @@ def unload_dub_models() -> dict[str, bool]:
     dub.unload()
     voiceclone.unload()
     _voice_cache.clear()
+    _stock_cache.clear()
     return {"ok": True}
 
 
 @app.post("/v1/lipsync")
 def lip_sync(req: LipSyncRequest) -> StreamingResponse:
     if not lipsync.available():
-        raise HTTPException(422, f"Lip-sync model not installed (expected {lipsync.checkpoint_path()})")
+        raise HTTPException(422, f"No lip-sync model: start the MuseTalk service, or install {lipsync.checkpoint_path()}")
 
     def work(progress: Callable[[float], None]) -> dict[str, Any]:
         with download(req.video_url, suffix=".mp4") as video, download(req.audio_url, suffix=".wav") as audio:

@@ -20,7 +20,7 @@ export interface CueOptions {
 }
 
 const DEFAULT_CUE_OPTIONS: CueOptions = { maxWords: 8, maxChars: 42, maxGapMs: 700 };
-const SENTENCE_END = /[.?!]["')\]]?$/;
+const SENTENCE_END = /[.?!।॥۔؟。！？]["')\]]?$/;
 
 export interface OutputWord extends Word {
   outStartMs: number;

@@ -41,6 +41,9 @@ const workers: Worker[] = selected.map(
       concurrency: CONCURRENCY[name],
       // Renders and long transcriptions hold a job for minutes; renew the lock well before it expires.
       lockDuration: 120_000,
+      // A laptop that sleeps mid-job lets the lock expire. The default (1) then fails the job for
+      // good; steps overwrite their own output, so running one again is safe.
+      maxStalledCount: 5,
     }),
 );
 

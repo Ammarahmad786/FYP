@@ -10,6 +10,7 @@
     "dev:api": "npm run dev -w @creatorsync/api",
     "dev:worker": "npm run dev -w @creatorsync/worker",
     "dev:ml": "cd services/ml && uv run uvicorn app.main:app --port 8001",
+    "lips": "cd services/lips && uv run --no-dev uvicorn server:app --host 127.0.0.1 --port 8002",
     "db:migrate": "npm run migrate -w @creatorsync/db",
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",

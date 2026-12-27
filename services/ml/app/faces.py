@@ -32,6 +32,20 @@ class _Detector:
         else:
             self.cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
 
+    def with_mouths(self, frame: np.ndarray) -> list[tuple[float, ...]]:
+        """(x, y, w, h, mouth centre x, mouth centre y, mouth width) per face, in pixels."""
+        if self.kind != "yunet":
+            return [(x, y, w, h, x + 0.5 * w, y + 0.78 * h, 0.4 * w) for x, y, w, h, _ in self(frame)]
+        self.net.setInputSize((frame.shape[1], frame.shape[0]))
+        _, faces = self.net.detect(frame)
+        out = []
+        for f in faces if faces is not None else []:
+            x, y, w, h = (float(v) for v in f[:4])
+            rx, ry, lx, ly = (float(v) for v in f[10:14])  # mouth corners
+            # In profile the corners nearly meet; the mouth to repaint is still about a third of the face.
+            out.append((x, y, w, h, (rx + lx) / 2, (ry + ly) / 2, max(float(np.hypot(lx - rx, ly - ry)), 0.3 * w)))
+        return out
+
     def __call__(self, frame: np.ndarray) -> list[tuple[int, int, int, int, float]]:
         h, w = frame.shape[:2]
         if self.kind == "yunet":

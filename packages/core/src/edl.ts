@@ -70,6 +70,12 @@ export function rangeForWords(words: Word[], i: number, j: number, durationMs: n
   return { startMs: words[a].startMs, endMs: next ? next.startMs : Math.max(words[b].endMs, durationMs) };
 }
 
+/** What the Clipper removes with one switch: filler words and pauses long enough to feel dead. */
+export function cleanupCuts(words: Word[], durationMs: number): Range[] {
+  const fillers = words.flatMap((w, i) => (w.isFiller ? [rangeForWords(words, i, i, durationMs)] : []));
+  return mergeRanges([...fillers, ...detectSilences(words, durationMs, { minGapMs: 700, paddingMs: 120 })]);
+}
+
 export interface SilenceOptions {
   /** Gaps at least this long are cut. */
   minGapMs: number;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assColor, assTime, toASS } from "../ass";
 import { CAPTION_PRESETS } from "../captions/presets";
-import { cutsFromKeep, keepSegments, outputDurationOf, outputSize, outputWords, remapKeyframes } from "../render";
+import { clipSegments, cutsFromKeep, keepSegments, outputDurationOf, outputSize, outputWords, remapKeyframes } from "../render";
 import { words } from "./helpers";
 
 describe("render planning", () => {
@@ -16,10 +16,23 @@ describe("render planning", () => {
   it("re-times kept words and drops cut ones", () => {
     const ws = words("one two three four five six"); // 350 ms per word
     const keep = [{ startMs: 0, endMs: 700 }, { startMs: 1050, endMs: 2100 }];
-    const out = outputWords(ws, keep, 2100);
+    const out = outputWords(ws, keep);
     expect(out.map((w) => w.text)).toEqual(["one", "two", "four", "five", "six"]);
     expect(out[2].startMs).toBe(700); // "four" starts right where "two"'s segment ended
     expect(out.map((w) => w.index)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("plays a clip's opening line first, even when it is repeated later", () => {
+    const ws = words("one two three four five six"); // 350 ms per word
+    const keep = clipSegments([], 2100, { startMs: 350, endMs: 2100 }, { startMs: 1400, endMs: 2100 });
+    expect(keep).toEqual([{ startMs: 1400, endMs: 2100 }, { startMs: 350, endMs: 2100 }]);
+    const out = outputWords(ws, keep);
+    expect(out.map((w) => w.text)).toEqual(["five", "six", "two", "three", "four", "five", "six"]);
+    expect(out[0].startMs).toBe(0);
+    expect(out[2].startMs).toBe(700);
+    expect(new Set(out.map((w) => w.id)).size).toBe(7);
+    // Everything in the clip was cut: no render of the opening line alone.
+    expect(clipSegments([{ startMs: 350, endMs: 1400 }], 2100, { startMs: 350, endMs: 1400 }, { startMs: 1400, endMs: 2100 })).toEqual([]);
   });
 
   it("re-times the camera path with a hard cut at each edit", () => {

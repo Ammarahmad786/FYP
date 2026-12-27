@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enrichWords, fromDeepgram, keywordScores, segmentSentences, speakerLabels } from "../transcript";
+import { clipLines, enrichWords, fromDeepgram, keywordScores, segmentSentences, speakerLabels } from "../transcript";
 
 describe("enrichWords", () => {
   it("forces a monotonic timeline and tags fillers, keywords and emoji", () => {
@@ -54,5 +54,30 @@ describe("fromDeepgram", () => {
   it("maps seconds, punctuation and speaker numbers", () => {
     const raw = fromDeepgram({ results: { channels: [{ alternatives: [{ words: [{ word: "hi", punctuated_word: "Hi!", start: 1.5, end: 1.8, confidence: 0.9, speaker: 1 }] }] }] } });
     expect(raw).toEqual([{ text: "Hi!", startMs: 1500, endMs: 1800, confidence: 0.9, speaker: "SPEAKER_01" }]);
+  });
+});
+
+describe("clipLines", () => {
+  // Real Whisper output: no full stops, and pauses hidden inside the word that follows them.
+  const urdu = "آج:440 میں:100 آپ:140 کو:140 بتاؤں:380 گا:200 کہ:160 ایک:200 اچھا:420 کانٹینٹ:800 کیسے:480 بناتے:520 ہیں:180 سب:760 سے:80 پہلے:360 اپنا:360 ٹاپک:320 چنیں:340 اور:220 ہر:380 ہفتے:440 تین:320 ویڈیوز:420 بنائیں:420 شروع:800 میں:140 ویوز:280 کم:320 آئیں:220 گے:200 لیکن:580 ہمت:460 نہ:160 ہاریں:300";
+  let t = 0;
+  const raw = urdu.split(" ").map((x) => {
+    const [text, ms] = x.split(":");
+    const w = { text, startMs: t, endMs: t + Number(ms), confidence: 0.9 };
+    t = w.endMs;
+    return w;
+  });
+
+  it("splits Urdu speech without full stops after its closing verbs", () => {
+    const lines = clipLines(enrichWords(raw));
+    expect(lines.length).toBeGreaterThan(1);
+    for (const l of lines) expect(l.endMs - l.startMs).toBeLessThanOrEqual(8000);
+    expect(lines.map((l) => l.text.split(" ").at(-1))).toEqual(expect.arrayContaining(["ہیں"]));
+    expect(lines.map((l) => l.text).join(" ")).toBe(raw.map((w) => w.text).join(" "));
+  });
+
+  it("leaves a punctuated sentence whole", () => {
+    const long = Array.from({ length: 30 }, (_, i) => ({ text: i === 29 ? "end." : "word", startMs: i * 350, endMs: i * 350 + 340, confidence: 0.9 }));
+    expect(clipLines(enrichWords(long))).toHaveLength(1);
   });
 });

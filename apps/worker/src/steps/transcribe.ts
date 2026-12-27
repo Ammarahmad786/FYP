@@ -26,7 +26,8 @@ interface AsrResult {
 }
 
 async function whisper(audioUrl: string, onProgress: (p: number) => void): Promise<AsrResult> {
-  const r = await callMl<MlTranscript>("/v1/transcribe", { audio_url: audioUrl, model: env().WHISPER_MODEL, diarize: true }, onProgress);
+  // No model: the ML service picks it by spoken language (WHISPER_MODEL, WHISPER_MODEL_UR).
+  const r = await callMl<MlTranscript>("/v1/transcribe", { audio_url: audioUrl, diarize: true }, onProgress);
   return {
     provider: "WHISPER",
     model: r.model,

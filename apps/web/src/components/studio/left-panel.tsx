@@ -38,6 +38,7 @@ import type { LeftTab } from "@/lib/editor/store";
 import { formatClock, formatDuration } from "@/lib/format";
 import { STOCK_LIBRARY } from "@/lib/mock/stock";
 import { ASPECT_RATIOS, type Clip, type Word } from "@creatorsync/core/types";
+import { ScoreRing } from "@/components/score-ring";
 import { cn } from "@/lib/utils";
 import { CaptionText } from "@creatorsync/core/captions/renderer";
 
@@ -393,28 +394,13 @@ const STATUS_LABEL: Record<string, string> = { READY: "Ready", PROCESSING: "Dubb
 function TranslatePanel() {
   const project = useEditor((s) => s.project);
   const router = useRouter();
-  const [language, setLanguage] = useState("ur");
+  const [language, setLanguage] = useState(project.language === "ur" ? "en" : "ur");
   const [busy, setBusy] = useState(false);
   const target = dubLanguage(language)!;
 
-  if (project.dubOf) {
-    const lang = dubLanguage(project.dubOf.language);
-    return (
-      <div className="space-y-3 text-sm">
-        <p>
-          This is the <span className="font-medium">{lang?.name ?? project.dubOf.language}</span> dub of{" "}
-          <Link href={`/studio/${project.dubOf.id}`} className="text-primary underline-offset-2 hover:underline">
-            {project.dubOf.name}
-          </Link>
-          .
-        </p>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Its voice track, captions and clips are in {lang?.name ?? "the new language"}. Edit and export it like any other project.
-        </p>
-      </div>
-    );
-  }
-  if (!project.status) {
+  const dubOf = project.dubOf;
+  const dubLang = dubOf ? dubLanguage(dubOf.language) : null;
+  if (!dubOf && !project.status) {
     return <p className="text-xs text-muted-foreground">Upload a video to translate it. The bundled sample project can&apos;t be dubbed.</p>;
   }
 
@@ -422,7 +408,7 @@ function TranslatePanel() {
     setBusy(true);
     try {
       const r = await dubProject(project.id, language);
-      toast.success(r.existing ? `Opening the ${target.name} dub` : `Dubbing into ${target.name}…`, {
+      toast.success(r.original ? `Opening the original ${target.name} video` : r.existing ? `Opening the ${target.name} dub` : `Dubbing into ${target.name}…`, {
         description: r.existing ? undefined : "This takes a few minutes per minute of video. You can keep editing here.",
       });
       router.push(`/studio/${r.projectId}`);
@@ -434,9 +420,24 @@ function TranslatePanel() {
 
   return (
     <div className="space-y-4">
+      {dubOf && (
+        <div className="space-y-2 rounded-md border px-3 py-2.5 text-sm">
+          <p>
+            This is the <span className="font-medium">{dubLang?.name ?? dubOf.language}</span> dub of{" "}
+            <Link href={`/studio/${dubOf.id}`} className="text-primary underline-offset-2 hover:underline">
+              {dubOf.name}
+            </Link>
+            .
+          </p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Edit and export it like any other project. Dubbing it into another language starts again from the original video, so quality
+            doesn&apos;t drop with each translation. Pick the original&apos;s language to go back to it.
+          </p>
+        </div>
+      )}
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
-          <h3 className="text-sm font-medium">Translate &amp; dub</h3>
+          <h3 className="text-sm font-medium">{dubOf ? "Dub into another language" : <>Translate &amp; dub</>}</h3>
           <Badge className="h-5 px-1.5 text-[10px]">Pro</Badge>
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -485,20 +486,6 @@ function TranslatePanel() {
         Runs on open-source models on your own server: Whisper (transcription), NLLB-200 (translation), Piper and MMS-TTS (speech),
         OpenVoice (each speaker&apos;s own voice) and Wav2Lip (lip sync). NLLB, MMS and Wav2Lip allow non-commercial use only.
       </p>
-    </div>
-  );
-}
-
-function ScoreRing({ score }: { score: number }) {
-  const color = score >= 85 ? "#4ade80" : score >= 75 ? "#facc15" : "#a1a1aa";
-  const c = 2 * Math.PI * 16;
-  return (
-    <div className="relative size-11 shrink-0">
-      <svg viewBox="0 0 40 40" className="size-full -rotate-90">
-        <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" strokeWidth="4" className="text-muted" />
-        <circle cx="20" cy="20" r="16" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(score / 100) * c} ${c}`} />
-      </svg>
-      <span className="absolute inset-0 grid place-items-center text-xs font-semibold tabular-nums">{score}</span>
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { CAPTION_PRESETS } from "@creatorsync/core/captions/presets";
 import { isRtl, localizeStyle } from "@creatorsync/core/dub";
 import { panelCrop, panelRects, panelSpeakers } from "@creatorsync/core/layout";
 import { computeCropPath, cropSize, type Keyframe } from "@creatorsync/core/reframe";
-import { keepSegments, outputDurationOf, outputSize, outputWords, remapKeyframes, type Resolution } from "@creatorsync/core/render";
+import { clipSegments, outputDurationOf, outputSize, outputWords, remapKeyframes, type Resolution } from "@creatorsync/core/render";
 import { buildCues, toJSON, toSRT, toTXT, toVTT } from "@creatorsync/core/subtitles";
 import { prisma, type ExportFormat } from "@creatorsync/db";
 import { ffmpeg } from "../lib/ffmpeg";
@@ -40,9 +40,9 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
   // Urdu/Arabic/Hindi transcripts (dubs) need a font that has the script.
   const style = localizeStyle(settings.style ?? CAPTION_PRESETS.HORMOZI, transcript.language);
   const durationMs = source.durationMs;
-  const keep = keepSegments(settings.cuts ?? [], durationMs, exp.clip ?? undefined);
+  const keep = clipSegments(settings.cuts ?? [], durationMs, exp.clip ?? undefined, exp.clip ? settings.intro : null);
   if (!keep.length) throw new UnrecoverableError("Nothing left to render: every part of the selection is cut");
-  const words2 = outputWords(words, keep, durationMs);
+  const words2 = outputWords(words, keep);
   const outMs = outputDurationOf(keep);
   const size = outputSize(settings.aspectRatio, (exp.height ?? 1080) as Resolution);
   const baseName = `renders/${exp.id}`;
@@ -93,7 +93,7 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
   let panels: RenderPanel[] | null = null;
   if ((settings.layout === "SPLIT_SCREEN" || settings.layout === "GRID") && faces) {
     const positions = speakerFaces(faces);
-    const range = { startMs: keep[0].startMs, endMs: keep[keep.length - 1].endMs };
+    const range = exp.clip ?? { startMs: keep[0].startMs, endMs: keep[keep.length - 1].endMs };
     const labels = panelSpeakers(words, speakers, positions, settings.layout === "SPLIT_SCREEN" ? 2 : 4, range);
     if (labels.length >= 2) {
       const rects = panelRects(labels.length);

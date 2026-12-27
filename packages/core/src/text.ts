@@ -1,7 +1,7 @@
 // Small English lexicons used by transcript enrichment and clip scoring. Deliberately plain data
 // so they are easy to audit and extend per language later.
 
-export const SENTENCE_END = /[.?!]["')\]]?$/;
+export const SENTENCE_END = /[.?!।॥۔؟。！？]["')\]]?$/;
 
 /** Lower-cases and strips punctuation: `"Million,"` → `"million"`. */
 export function normalizeToken(text: string): string {
@@ -105,6 +105,15 @@ export const HOOK_PHRASES = [
   "i was wrong",
   "this is",
   "if you",
+  // Urdu
+  "سب سے",
+  "غلطی",
+  "راز",
+  "کبھی",
+  "کیسے",
+  "کیوں",
+  "اگر آپ",
+  "یاد رکھ",
 ];
 
 /** Emotionally loaded vocabulary; counted per 100 words for the emotion score. */
@@ -114,6 +123,18 @@ export const INTENSITY_WORDS = new Set(
   ruined changed transformed secret truth lie lied wrong mistake regret never always everything nothing million
   billion free fast instantly impossible dangerous painful brutal honest shocked embarrassing proud`.split(/\s+/),
 );
+
+/**
+ * Verbs that close a sentence in Urdu and Hindi. Transcripts in these languages often have no full
+ * stops, so these (with a pause after them) are the best sign that a sentence has ended.
+ */
+export const CLOSING_VERBS = new Set(
+  `ہے ہیں ہوں ہو تھا تھی تھے گا گی گے چاہیے کریں دیں لیں دیکھیں لکھیں بنائیں چنیں جائیں ہاریں بتائیں سنیں رکھیں
+  है हैं हूँ हूं हो था थी थे थीं गा गी गे चाहिए करें दें लें देखें लिखें बनाएं जाएं बताएं सुनें रखें`.split(/\s+/),
+);
+
+/** Words that carry on the sentence before them, so a break in front of one is unlikely. */
+export const CARRY_ON = new Set("کہ تو جو कि तो जो that which who than".split(" "));
 
 /** First words that signal the clip depends on earlier context. */
 export const DANGLING_STARTS = new Set(["and", "but", "so", "because", "which", "that", "this", "it", "he", "she", "they", "then", "also", "or"]);

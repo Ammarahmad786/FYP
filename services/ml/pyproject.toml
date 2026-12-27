@@ -33,6 +33,8 @@ diarize = ["pyannote.audio>=3.3"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Scoring against ground truth (eval/README.md); not installed in the image.
+eval = ["jiwer>=4,<5", "sacrebleu>=2.5,<3"]
 
 [tool.uv]
 package = false

@@ -1,7 +1,7 @@
 // Thin client for apps/api. Projects whose id isn't one of the bundled samples come from here.
 
 import type { Usage } from "@creatorsync/backend/credits";
-import type { ExportRequest } from "@creatorsync/backend/exports";
+import type { ClipUpdate, ExportRequest } from "@creatorsync/backend/exports";
 import type { Plan, PlanTier } from "@creatorsync/core/plans";
 import type { ProjectData, ProjectSummary } from "@creatorsync/core/types";
 import { clerkEnabled } from "./auth-config";
@@ -80,6 +80,9 @@ export interface ExportStatus {
 export const createExport = (body: Omit<ExportRequest, "resolution" | "fps" | "burnCaptions" | "aspectRatio" | "layout" | "cuts"> & Partial<ExportRequest>) =>
   request<{ exportId: string }>("/v1/exports", { method: "POST", body: JSON.stringify(body) });
 
+/** Trims, renames, reshapes, removes or restores a clip. */
+export const updateClip = (id: string, changes: ClipUpdate) => request<{ ok: true }>(`/v1/clips/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+
 export const getExport = (id: string) => request<ExportStatus>(`/v1/exports/${id}`);
 
 /** Project events (job progress) over server-sent events. EventSource can't send headers, so the token rides in the query. */
@@ -90,9 +93,12 @@ export async function projectEvents(id: string): Promise<EventSource> {
 
 /** Starts (or reopens) a dubbed copy of the project in `language`. */
 export const dubProject = (id: string, language: string) =>
-  request<{ projectId: string; jobId?: string; existing?: boolean }>(`/v1/projects/${encodeURIComponent(id)}/dub`, { method: "POST", body: JSON.stringify({ language }) });
+  request<{ projectId: string; jobId?: string; existing?: boolean; original?: boolean }>(`/v1/projects/${encodeURIComponent(id)}/dub`, { method: "POST", body: JSON.stringify({ language }) });
 
 export const reprocessProject = (id: string) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/process`, { method: "POST" });
+
+/** Looks for clips again in a finished project. Edited and removed clips are left alone. */
+export const findClips = (id: string) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/clips`, { method: "POST" });
 
 export interface Me {
   user: { id: string; email: string; name: string | null; avatarUrl: string | null };

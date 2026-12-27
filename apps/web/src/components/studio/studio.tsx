@@ -10,9 +10,9 @@ import { RightPanel } from "./right-panel";
 import { Timeline } from "./timeline";
 import { TopBar } from "./top-bar";
 
-export function Studio({ project }: { project: ProjectData }) {
+export function Studio({ project, clipId }: { project: ProjectData; clipId?: string }) {
   return (
-    <EditorProvider project={project}>
+    <EditorProvider project={project} clipId={clipId}>
       <div className="flex h-svh flex-col overflow-hidden bg-background">
         <TopBar />
         <KeyboardShortcuts />

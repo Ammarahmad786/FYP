@@ -2,7 +2,7 @@
 // the edit, where every word and crop keyframe lands on the output timeline, and the output size.
 
 import { ASPECT_RATIOS, type AspectRatio, type Range, type Word } from "./types";
-import { mergeRanges, sourceToOutput } from "./edl";
+import { mergeRanges } from "./edl";
 import { cropXAt, type Keyframe } from "./reframe";
 
 /** Source ranges that are kept, in order. `scope` limits the render to one clip. */
@@ -38,17 +38,36 @@ export function outputDurationOf(keep: Range[]): number {
   return keep.reduce((s, k) => s + (k.endMs - k.startMs), 0);
 }
 
-/** Words fully inside the kept ranges, re-timed onto the output timeline. */
-export function outputWords(words: Word[], keep: Range[], durationMs: number): Word[] {
-  const cuts = cutsFromKeep(keep, durationMs);
-  return words
-    .filter((w) => keep.some((k) => (w.startMs + w.endMs) / 2 >= k.startMs && (w.startMs + w.endMs) / 2 < k.endMs))
-    .map((w, i) => ({
-      ...w,
-      index: i,
-      startMs: sourceToOutput(cuts, w.startMs),
-      endMs: Math.max(sourceToOutput(cuts, w.startMs) + 40, sourceToOutput(cuts, w.endMs)),
-    }));
+/**
+ * Everything a clip plays, in playing order: an optional opening line (`intro`, taken from anywhere
+ * in the video), then the clip itself. The preview and the export both use this list.
+ */
+export function clipSegments(cuts: Range[], durationMs: number, clip?: Range, intro?: Range | null): Range[] {
+  const body = keepSegments(cuts, durationMs, clip);
+  // Without a clip left to introduce, the opening line alone would be a misleading render.
+  return intro && body.length ? [...keepSegments(cuts, durationMs, intro), ...body] : body;
+}
+
+/**
+ * Words inside the kept ranges, re-timed onto the output timeline. Ranges play in the order given
+ * and may repeat a part of the source (a clip's opening line can come from inside the clip).
+ */
+export function outputWords(words: Word[], keep: Range[]): Word[] {
+  const out: Word[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  for (const k of keep) {
+    const at = (t: number) => offset + Math.min(Math.max(t, k.startMs), k.endMs) - k.startMs;
+    for (const w of words) {
+      const mid = (w.startMs + w.endMs) / 2;
+      if (mid < k.startMs || mid >= k.endMs) continue;
+      const startMs = at(w.startMs);
+      out.push({ ...w, id: seen.has(w.id) ? `${w.id}-again` : w.id, index: out.length, startMs, endMs: Math.max(startMs + 40, at(w.endMs)) });
+      seen.add(w.id);
+    }
+    offset += k.endMs - k.startMs;
+  }
+  return out;
 }
 
 /** Crop path re-timed onto the output timeline; each edit point becomes a 1 ms hard cut. */

@@ -3,8 +3,8 @@
 // these scores, so clips still work offline and every score can be explained in the UI.
 
 import { DANGLING_STARTS, HOOK_PHRASES, INTENSITY_WORDS, SENTENCE_END, STOPWORDS, normalizeToken } from "./text";
-import { segmentSentences, type Sentence } from "./transcript";
-import type { ScoreBreakdown, Word } from "./types";
+import { clipLines, type Sentence } from "./transcript";
+import type { Range, ScoreBreakdown, Word } from "./types";
 
 export interface ClipOptions {
   minMs: number;
@@ -42,7 +42,7 @@ export function totalScore(b: ScoreBreakdown): number {
 
 export function generateCandidates(words: Word[], options: Partial<ClipOptions> = {}): ClipCandidate[] {
   const opts = { ...DEFAULT_CLIP_OPTIONS, ...options };
-  const sentences = segmentSentences(words);
+  const sentences = clipLines(words);
   const candidates: ClipCandidate[] = [];
 
   for (let i = 0; i < sentences.length; i++) {
@@ -77,6 +77,58 @@ export function overlapRatio(a: { startMs: number; endMs: number }, b: { startMs
   return shorter > 0 ? inter / shorter : 0;
 }
 
+export type HookKind = "NATURAL" | "INSIDE" | "ELSEWHERE";
+
+/** One way to open a clip. `range` is the line played first; null plays the clip as it is. */
+export interface HookOption {
+  kind: HookKind;
+  range: Range | null;
+  text: string;
+}
+
+const HOOK_MIN_MS = 1200;
+const HOOK_MAX_MS = 8000;
+
+/**
+ * Up to three openings for a clip: its own first line, the strongest line from later in the clip,
+ * and the strongest line from the rest of the video. An option is left out when nothing fits.
+ */
+export function hookOptions(words: Word[], clip: Range): HookOption[] {
+  const lines = clipLines(words, 600);
+  const own = lines.find((l) => l.endMs > clip.startMs);
+  const scored = lines
+    .filter((l) => l.to - l.from >= 2 && l.endMs - l.startMs >= HOOK_MIN_MS && l.endMs - l.startMs <= HOOK_MAX_MS)
+    .map((l) => {
+      const spoken = words.slice(l.from, l.to + 1).filter((w) => !w.isFiller);
+      return { line: l, score: hookScore(l, words) + 0.5 * emotionScore(spoken, spoken.map((w) => normalizeToken(w.text))) };
+    })
+    .sort((a, b) => b.score - a.score);
+  const inside = scored.find(({ line }) => line !== own && line.startMs > clip.startMs && line.endMs <= clip.endMs)?.line;
+  const elsewhere = scored.find(({ line }) => line.endMs <= clip.startMs || line.startMs >= clip.endMs)?.line;
+
+  const option = (kind: HookKind, l: Sentence): HookOption => ({ kind, range: { startMs: l.startMs, endMs: l.endMs }, text: l.text });
+  return [
+    { kind: "NATURAL", range: null, text: own?.text ?? "" },
+    ...(inside ? [option("INSIDE", inside)] : []),
+    ...(elsewhere ? [option("ELSEWHERE", elsewhere)] : []),
+  ];
+}
+
+/**
+ * Moves a trimmed clip's edges to whole words, so no word is cut in half. An edge that was moved
+ * always lands on a different word than before, however small the move (one press of an arrow key).
+ */
+export function snapToWords(words: Word[], range: Range, before: Range): Range {
+  const snap = (t: number, old: number, edges: number[]) => {
+    if (t === old) return old;
+    const ahead = edges.filter((e) => (t > old ? e > old : e < old));
+    return ahead.length ? ahead.reduce((best, e) => (Math.abs(e - t) < Math.abs(best - t) ? e : best)) : old;
+  };
+  const startMs = snap(range.startMs, before.startMs, words.map((w) => w.startMs));
+  const endMs = snap(range.endMs, before.endMs, words.map((w) => w.endMs));
+  return endMs > startMs ? { startMs, endMs } : before;
+}
+
 function scoreWindow(words: Word[], sentences: Sentence[], opts: ClipOptions): ClipCandidate {
   const first = sentences[0];
   const last = sentences[sentences.length - 1];
@@ -103,7 +155,7 @@ function scoreWindow(words: Word[], sentences: Sentence[], opts: ClipOptions): C
     breakdown,
     score: totalScore(breakdown),
     hook: truncate(first.text, 90),
-    title: titleFrom(spoken),
+    title: titleFrom(spoken) ?? truncate(first.text, 60),
     hashtags: hashtagsFrom(spoken),
   };
 }
@@ -114,7 +166,7 @@ function hookScore(first: Sentence, words: Word[]): number {
   const firstKey = normalizeToken(opening[0]?.text ?? "");
   let s = 35;
   if (HOOK_PHRASES.some((p) => text.includes(p))) s += 25;
-  if (/\?/.test(first.text)) s += 15;
+  if (/[?؟]/.test(first.text)) s += 15;
   if (/\d|million|billion|thousand|hundred|percent|\$/.test(text)) s += 15;
   if (/\byou\b|\byour\b/.test(text)) s += 10;
   const len = first.to - first.from + 1;
@@ -166,9 +218,9 @@ function standaloneScore(first: Sentence, last: Sentence, words: Word[], duratio
   return clamp(s);
 }
 
-function titleFrom(spoken: Word[]): string {
+function titleFrom(spoken: Word[]): string | null {
   const top = topKeywords(spoken, 3);
-  if (!top.length) return "Untitled clip";
+  if (!top.length) return null;
   return top.map((k) => k[0].toUpperCase() + k.slice(1)).join(" · ");
 }
 

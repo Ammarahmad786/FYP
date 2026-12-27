@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractClips, generateCandidates, overlapRatio, selectClips, totalScore } from "../clips";
+import { extractClips, generateCandidates, hookOptions, overlapRatio, snapToWords, selectClips, totalScore } from "../clips";
 import { enrichWords } from "../transcript";
 import type { Word } from "../types";
 
@@ -62,5 +62,32 @@ describe("clip extraction", () => {
       { maxOverlap: 0.25 },
     );
     expect(picked.map((p) => p.score)).toEqual([90, 70]);
+  });
+});
+
+describe("clip openings and trims", () => {
+  const ws = talk([STRONG, FLAT, "Why does nobody ever talk about this secret?", FLAT, FLAT]);
+  const at = (text: string) => ws.find((w) => w.text === text)!;
+
+  it("offers the clip's own start, its best line, and the best line outside it", () => {
+    const clip = { startMs: at("and").startMs, endMs: ws[ws.length - 1].endMs };
+    const options = hookOptions(ws, clip);
+    expect(options.map((o) => o.kind)).toEqual(["NATURAL", "INSIDE", "ELSEWHERE"]);
+    expect(options[0].range).toBeNull();
+    expect(options[1].text).toBe("Why does nobody ever talk about this secret?");
+    expect(options[2].text).toBe(STRONG);
+  });
+
+  it("offers only the natural opening when nothing else fits", () => {
+    const one = talk([STRONG]);
+    expect(hookOptions(one, { startMs: 0, endMs: one[one.length - 1].endMs }).map((o) => o.kind)).toEqual(["NATURAL"]);
+  });
+
+  it("snaps a trim to whole words", () => {
+    const before = { startMs: 0, endMs: 1600 };
+    expect(snapToWords(ws, { startMs: 340, endMs: 1000 }, before)).toEqual({ startMs: 330, endMs: 940 });
+    // A tiny nudge still moves one word, and only the edge that was moved.
+    expect(snapToWords(ws, { startMs: 100, endMs: 1600 }, before)).toEqual({ startMs: 330, endMs: 1600 });
+    expect(snapToWords(ws, { startMs: 0, endMs: 1500 }, before)).toEqual({ startMs: 0, endMs: 1270 });
   });
 });

@@ -24,8 +24,9 @@ RATE = 22050
 REFERENCE_SECONDS = 60.0
 PIECE_SECONDS = 8.0
 MIN_REFERENCE_SECONDS = 1.5
-# Lower keeps more of the TTS articulation; higher follows the reference more closely.
-TAU = 0.3
+# Randomness of the conversion. Higher garbles words (0.3 made "Assalam-o-Alaikum" unintelligible about
+# half the time) without sounding any more like the speaker.
+TAU = 0.1
 
 _lock = threading.Lock()
 
@@ -101,13 +102,16 @@ def speaker_reference(audio: np.ndarray, rate: int, ranges: Iterable[tuple[int, 
     return np.concatenate(parts)
 
 
-def convert(wav: np.ndarray, rate: int, target) -> tuple[np.ndarray, int]:
-    """`wav` re-voiced as the speaker whose embedding is `target`; returns 22.05 kHz audio."""
+def convert(wav: np.ndarray, rate: int, target, source) -> tuple[np.ndarray, int]:
+    """`wav` re-voiced as the speaker whose embedding is `target`; returns 22.05 kHz audio.
+
+    `source` is the embedding of the voice `wav` is in, learnt from several lines: one short line
+    ("Hello friends.") says too little about its own voice, and its words come out garbled.
+    """
     import torch
 
     if len(wav) < RATE // 10:
         return wav, rate
-    source = embedding(wav, rate)
     wav = _resample(wav, rate)
     peak = float(np.abs(wav).max()) or 1.0
     with _lock, torch.inference_mode():

@@ -25,7 +25,7 @@ x-backend-env: &backend-env
   SIGNING_SECRET: ${SIGNING_SECRET:?set SIGNING_SECRET in .env}
   ML_SERVICE_URL: http://ml:8001
   ASR_PROVIDER: ${ASR_PROVIDER:-whisper}
-  WHISPER_MODEL: ${WHISPER_MODEL:-small}
+  WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
   DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
@@ -118,9 +118,13 @@ services:
   ml:
     build: { context: services/ml }
     environment:
-      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      WHISPER_MODEL_UR: ${WHISPER_MODEL_UR:-large-v3}
+      WHISPER_TRANSLATE_MODEL: ${WHISPER_TRANSLATE_MODEL:-large-v3}
       HF_TOKEN: ${HF_TOKEN:-}
-    # Lip sync needs wav2lip_gan.pth here (non-commercial licence, so it is not downloaded automatically).
+      # MuseTalk lip sync on the Mac's GPU (`npm run lips`); Wav2Lip is used when it isn't running.
+      LIPS_SERVICE_URL: ${LIPS_SERVICE_URL-http://host.docker.internal:8002}
+    # Wav2Lip needs wav2lip_gan.pth here (non-commercial licence, so it is not downloaded automatically).
     volumes: [models:/models, ./.data/models:/weights:ro]
     restart: unless-stopped
 

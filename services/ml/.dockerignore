@@ -1,0 +1,5 @@
+eval
+tests
+.venv
+__pycache__
+g2pW

@@ -19,7 +19,8 @@ import { refreshMe } from "@/hooks/use-me";
 import { ApiError, uploadFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export function NewProjectDialog() {
+/** Uploads a video, then opens it in `base` (the editor, or the Clipper). */
+export function NewProjectDialog({ base = "/studio", label = "New project" }: { base?: "/studio" | "/clipper"; label?: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -34,7 +35,7 @@ export function NewProjectDialog() {
       const projectId = await uploadFile(file, setProgress, abort.current.signal);
       refreshMe();
       toast.success("Upload complete", { description: "Transcribing and finding clips. This page updates as each step finishes." });
-      router.push(`/studio/${projectId}`);
+      router.push(`${base}/${projectId}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 402) {
         toast.error("Not enough upload minutes", {
@@ -59,12 +60,12 @@ export function NewProjectDialog() {
     >
       <DialogTrigger asChild>
         <Button>
-          <Plus /> New project
+          <Plus /> {label}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New project</DialogTitle>
+          <DialogTitle>{label}</DialogTitle>
           <DialogDescription>Video or audio up to 4 GB. Uploads resume if your connection drops.</DialogDescription>
         </DialogHeader>
         <label

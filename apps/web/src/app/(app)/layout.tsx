@@ -1,4 +1,5 @@
-import { CreditCard, FolderKanban, Palette, Users } from "lucide-react";
+import { Suspense } from "react";
+import { CreditCard, FolderKanban, Palette, Scissors, Users } from "lucide-react";
 import { AccountButton } from "@/components/billing/account-button";
 import { UsageMeter, WorkspaceCard } from "@/components/billing/usage-meter";
 import { BrandMark } from "@/components/brand-mark";
@@ -7,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 
 const NAV = [
   { href: "/projects", label: "Projects", icon: FolderKanban, ready: true },
+  { href: "/clipper", label: "Clipper", icon: Scissors, ready: true },
   { href: "#", label: "Brand kits", icon: Palette, ready: false },
   { href: "#", label: "Team", icon: Users, ready: false },
   { href: "/billing", label: "Billing", icon: CreditCard, ready: true },
@@ -21,10 +23,13 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <nav className="mt-4 flex flex-col gap-0.5">
           {NAV.map(({ href, label, icon: Icon, ready }) =>
             ready ? (
-              <NavLink key={label} href={href}>
-                <Icon className="size-4" />
-                {label}
-              </NavLink>
+              // The active link depends on the URL, which pages like /clipper/[projectId] only know per request.
+              <Suspense key={label} fallback={<span className="px-2.5 py-2 text-sm text-muted-foreground">{label}</span>}>
+                <NavLink href={href}>
+                  <Icon className="size-4" />
+                  {label}
+                </NavLink>
+              </Suspense>
             ) : (
               <span
                 key={label}

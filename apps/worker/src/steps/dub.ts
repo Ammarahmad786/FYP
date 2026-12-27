@@ -1,5 +1,5 @@
 // Dubbing a project into another language, as two steps on the dubbed copy:
-//   dub_audio  translate each transcript line (NLLB), speak it (Piper or MMS-TTS) in the original
+//   dub_audio  translate each spoken phrase (NLLB), speak it (Piper or MMS-TTS) in the original
 //              speaker's voice (OpenVoice), fit it to the original timing, mix one voice track, and
 //              write the translated transcript.
 //   lip_sync   regenerate the active speaker's mouth to match the new track (Wav2Lip), then mux.
@@ -11,7 +11,7 @@ import path from "node:path";
 import { UnrecoverableError } from "bullmq";
 import { env } from "@creatorsync/backend/config";
 import { derivedKey, storage } from "@creatorsync/backend/storage";
-import { DUB_SOURCE_LANGUAGES, dubLanguage, fitDubLines, timeWords, type DubMapEntry } from "@creatorsync/core/dub";
+import { DUB_SOURCE_LANGUAGES, TRANSLATED_PHRASE, dubLanguage, dubPhrases, fitDubLines, timeWords, type DubMapEntry, type PhraseWord } from "@creatorsync/core/dub";
 import { prisma, type Prisma } from "@creatorsync/db";
 import { ffmpeg } from "../lib/ffmpeg";
 import { getDerived, getSource, primaryTranscript, saveDerived } from "../lib/media";
@@ -20,6 +20,24 @@ import type { StepHandler } from "../lib/step";
 
 const SPEAK_BATCH = 12;
 const SAMPLE_RATE = 16000;
+/** Gaps shorter than this between one speaker's dubbed phrases are lip-synced too. */
+const LIP_BRIDGE_MS = 1200;
+
+interface MlWords {
+  model: string;
+  words: { text: string; start_ms: number; end_ms: number }[];
+}
+
+/** The speaker of the original word nearest to time t. */
+function speakerAt(words: PhraseWord[], t: number): string | null {
+  let best: PhraseWord | undefined;
+  let dist = Infinity;
+  for (const w of words) {
+    const d = t < w.startMs ? w.startMs - t : t > w.endMs ? t - w.endMs : 0;
+    if (d < dist) [best, dist] = [w, d];
+  }
+  return best?.speaker ?? null;
+}
 
 interface DubLineSource {
   text: string;
@@ -47,29 +65,48 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
   if (!to?.voice) throw new UnrecoverableError(`Dubbing into "${target}" is not supported (no voice)`);
   if (!sourceMedia.durationMs) throw new UnrecoverableError("The original video has no duration");
 
-  // One line per transcript sentence; fillers ("um", "uh") aren't worth translating.
+  // One line per spoken phrase (cut at the speaker's pauses), so the dub starts and stops with the
+  // mouth; fillers ("um", "uh") aren't worth translating.
   const segments = await prisma.transcriptSegment.findMany({
     where: { transcriptId: transcript.id },
     orderBy: { index: "asc" },
-    include: { speaker: { select: { label: true } }, words: { select: { text: true, isFiller: true }, orderBy: { index: "asc" } } },
+    include: { speaker: { select: { label: true } }, words: { select: { text: true, isFiller: true, startMs: true, endMs: true }, orderBy: { index: "asc" } } },
   });
-  const lines: DubLineSource[] = segments
-    .map((s) => ({ text: s.words.filter((w) => !w.isFiller).map((w) => w.text).join(" ").trim(), startMs: s.startMs, endMs: s.endMs, speaker: s.speaker?.label ?? null }))
-    .filter((l) => l.text);
-  if (!lines.length) throw new UnrecoverableError("There is no speech to dub");
-  const speakerLabels = [...new Set(lines.map((l) => l.speaker ?? "SPEAKER_00"))].sort();
-  log(`${lines.length} lines, ${speakerLabels.length} speaker(s), ${transcript.language} → ${target}`);
+  const sourceWords: PhraseWord[] = segments.flatMap((s) => s.words.map((w) => ({ ...w, speaker: s.speaker?.label ?? null })));
+  const originalAudio = await getDerived(sourceMedia.id, "AUDIO_EXTRACT");
+  const audioUrl = originalAudio ? await storage().signGet(originalAudio.storageKey, { expiresSec: 6 * 3600, internal: true }) : null;
 
-  const { texts } = await callMl<{ texts: string[] }>("/v1/translate", { texts: lines.map((l) => l.text), source: from.nllb, target: to.nllb }, (p) => progress(p * 0.3));
+  // Non-English speech goes through English: Whisper translates the original audio itself, which
+  // copes with mixed speech ("Urdu with English words") far better than translating its transcript,
+  // and English is the direction NLLB translates best.
+  let words = sourceWords;
+  let source = from;
+  if (from.code !== "en" && audioUrl && env().DUB_PIVOT === "whisper") {
+    try {
+      const english = await callMl<MlWords>("/v1/transcribe", { audio_url: audioUrl, language: from.code, task: "translate", diarize: false, keep_fillers: false }, (p) => progress(p * 0.3));
+      const pivot = english.words.map((w) => ({ text: w.text, startMs: w.start_ms, endMs: w.end_ms, speaker: speakerAt(sourceWords, (w.start_ms + w.end_ms) / 2) }));
+      if (pivot.length) {
+        words = pivot;
+        source = dubLanguage("en")!;
+        log(`speech translated to English by ${english.model} (${pivot.length} words)`);
+      }
+    } catch (e) {
+      log(`English speech translation failed, translating the transcript instead: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   progress(0.3);
 
+  const lines: DubLineSource[] = dubPhrases(words, words === sourceWords ? {} : TRANSLATED_PHRASE);
+  if (!lines.length) throw new UnrecoverableError("There is no speech to dub");
+  const speakerLabels = [...new Set(lines.map((l) => l.speaker ?? "SPEAKER_00"))].sort();
+  log(`${lines.length} lines, ${speakerLabels.length} speaker(s), ${transcript.language} → ${source.code === transcript.language ? "" : `${source.code} → `}${target}`);
+
+  const { texts } = await callMl<{ texts: string[] }>("/v1/translate", { texts: lines.map((l) => l.text), source: source.nllb, target: to.nllb }, (p) => progress(0.3 + p * 0.1));
+  progress(0.4);
+
   // Each person's own speech in the original, so the ML service can give the dub their voice.
-  const originalAudio = await getDerived(sourceMedia.id, "AUDIO_EXTRACT");
-  const reference = originalAudio
-    ? {
-        audio_url: await storage().signGet(originalAudio.storageKey, { expiresSec: 6 * 3600, internal: true }),
-        speakers: speakerLabels.map((label) => lines.filter((l) => (l.speaker ?? "SPEAKER_00") === label).map((l) => [l.startMs, l.endMs])),
-      }
+  const reference = audioUrl
+    ? { audio_url: audioUrl, speakers: speakerLabels.map((label) => lines.filter((l) => (l.speaker ?? "SPEAKER_00") === label).map((l) => [l.startMs, l.endMs])) }
     : null;
   if (!reference) log("no original audio extract; using stock voices");
 
@@ -85,7 +122,7 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
       wavFiles.push(file);
       speechMs.push(item.duration_ms);
     }
-    progress(0.3 + 0.5 * Math.min(1, (i + SPEAK_BATCH) / texts.length));
+    progress(0.4 + 0.45 * Math.min(1, (i + SPEAK_BATCH) / texts.length));
   }
   // NLLB holds ~2.5 GB; free it before lip sync needs the memory.
   await fetch(`${env().ML_SERVICE_URL}/v1/dub/unload`, { method: "POST" }).catch(() => {});
@@ -119,7 +156,7 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
           mediaFileId: media.id,
           language: target,
           provider: "MANUAL",
-          model: "nllb-200-distilled-600M + mms-tts",
+          model: "nllb-200 + piper/mms-tts + openvoice",
           status: "COMPLETED",
           fullText: texts.join(" "),
           wordCount: 0,
@@ -155,7 +192,7 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
 };
 
 export const lipSync: StepHandler = async ({ data, scratch, progress, log }) => {
-  const { media, sourceMedia } = await loadDub(data.projectId);
+  const { project, media, sourceMedia } = await loadDub(data.projectId);
   const dubAudioFile = await getDerived(media.id, "TTS_AUDIO");
   if (!dubAudioFile) throw new Error("Dubbed audio missing; dub_audio must run first");
   const store = storage();
@@ -166,9 +203,21 @@ export const lipSync: StepHandler = async ({ data, scratch, progress, log }) => 
   const segments = transcript
     ? await prisma.transcriptSegment.findMany({ where: { transcriptId: transcript.id }, orderBy: { startMs: "asc" }, include: { speaker: true } })
     : [];
-  const targets = segments
-    .filter((s) => s.speaker?.faceX != null)
-    .map((s) => ({ start_ms: s.startMs, end_ms: s.endMs, cx: s.speaker!.faceX!, cy: s.speaker!.faceY ?? 0.4 }));
+  // Each target spans both where the dub speaks and where the original did: where the speaker's
+  // own lips moved but the dub is silent, the model closes them instead of leaving them talking.
+  const dubMap = ((project.editorSettings as { dubMap?: DubMapEntry[] } | null)?.dubMap ?? []) as DubMapEntry[];
+  const targets: { start_ms: number; end_ms: number; cx: number; cy: number; label: string }[] = [];
+  for (const s of segments) {
+    if (s.speaker?.faceX == null) continue;
+    const src = dubMap[s.index]?.src;
+    const start = Math.min(s.startMs, src?.[0] ?? s.startMs);
+    const end = Math.max(s.endMs, src?.[1] ?? s.endMs);
+    const last = targets[targets.length - 1];
+    // Short gaps between one speaker's phrases stay synced, so the face doesn't flicker between
+    // the generated and the original mouth.
+    if (last && last.label === s.speaker.label && start - last.end_ms < LIP_BRIDGE_MS) last.end_ms = Math.max(last.end_ms, end);
+    else targets.push({ start_ms: start, end_ms: end, cx: s.speaker.faceX, cy: s.speaker.faceY ?? 0.4, label: s.speaker.label });
+  }
 
   const health = await fetch(`${env().ML_SERVICE_URL}/healthz`)
     .then((r) => r.json() as Promise<{ lipsync?: boolean }>)
@@ -177,22 +226,22 @@ export const lipSync: StepHandler = async ({ data, scratch, progress, log }) => 
   let lipSynced = false;
 
   if (!health.lipsync) {
-    log("lip sync skipped: Wav2Lip weights are not installed (expected .data/models/wav2lip_gan.pth)");
+    log("lip sync skipped: no model. Start MuseTalk (npm run lips) or add .data/models/wav2lip_gan.pth");
   } else if (!targets.length) {
     log("lip sync skipped: no speaker's face was located");
   } else {
     const tmpKey = derivedKey(media.storageKey, "lips.mp4");
-    const r = await callMl<{ frames: number; synced_frames: number }>(
+    const r = await callMl<{ frames: number; synced_frames: number; engine: string }>(
       "/v1/lipsync",
       {
         video_url: await store.signGet(sourceMedia.storageKey, { expiresSec: 6 * 3600, internal: true }),
         audio_url: await store.signGet(dubAudioFile.storageKey, { expiresSec: 6 * 3600, internal: true }),
         output_url: await store.signPut(tmpKey, "video/mp4", { expiresSec: 6 * 3600 }),
-        targets,
+        targets: targets.map(({ label: _label, ...t }) => t),
       },
       (p) => progress(p * 0.85),
     );
-    log(`lip-synced ${r.synced_frames}/${r.frames} frames over ${targets.length} line(s)`);
+    log(`lip-synced ${r.synced_frames}/${r.frames} frames over ${targets.length} line(s) with ${r.engine}`);
     await fs.copyFile(await store.toLocalFile(tmpKey, scratch), video);
     await store.delete(tmpKey);
     lipSynced = true;

@@ -80,9 +80,29 @@ export function makeProcessor(handlers: Partial<Record<StepName, StepHandler>>) 
   };
 }
 
+/**
+ * Throws unless every required step under `finalizeId` completed. Face tracking is optional, so the
+ * flow carries on when it fails, including when it only failed because a step beneath it did (a
+ * dub's lip_sync). Without this check such a project is marked READY with its old video.
+ */
+export async function assertRequiredSteps(finalizeId: string) {
+  let parents = [finalizeId];
+  while (parents.length) {
+    const rows = await prisma.processingJob.findMany({ where: { parentJobId: { in: parents } }, select: { id: true, status: true, input: true } });
+    for (const r of rows) {
+      const step = (r.input as { step?: StepName } | null)?.step;
+      if (step && REQUIRED.includes(step) && r.status !== "COMPLETED") throw new UnrecoverableError(`${step} did not complete`);
+    }
+    parents = rows.map((r) => r.id);
+  }
+}
+
 async function onFinalFailure(data: StepData, message: string) {
   if (data.step === "render_export" && data.exportId) {
     await prisma.export.update({ where: { id: data.exportId }, data: { status: "FAILED", error: message.slice(0, 2000) } });
+  } else if (data.clipsOnly) {
+    // The project was fine before the search and still is.
+    await prisma.project.update({ where: { id: data.projectId }, data: { status: "READY" } });
   } else if (REQUIRED.includes(data.step)) {
     await prisma.project.update({ where: { id: data.projectId }, data: { status: "FAILED" } });
     // Return the upload's hold if it was never charged (no-op once usage is recorded).

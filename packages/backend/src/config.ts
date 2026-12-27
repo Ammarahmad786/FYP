@@ -29,7 +29,9 @@ const schema = z.object({
 
   ML_SERVICE_URL: z.string().default("http://localhost:8001"),
   ASR_PROVIDER: z.enum(["whisper", "deepgram"]).default("whisper"),
-  WHISPER_MODEL: z.string().default("small"),
+  // Dubs of non-English speech: "whisper" translates the speech to English first (better, slower);
+  // "off" translates the transcript directly.
+  DUB_PIVOT: z.enum(["whisper", "off"]).default("whisper"),
   DEEPGRAM_API_KEY: z.string().default(""),
   ANTHROPIC_API_KEY: z.string().default(""),
   ANTHROPIC_MODEL: z.string().default("claude-opus-5-5"),

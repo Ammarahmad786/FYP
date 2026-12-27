@@ -5,7 +5,7 @@ import { Progress } from "@/components/ui/progress";
 import { formatDuration } from "@/lib/format";
 import type { ProjectSummary } from "@creatorsync/core/types";
 
-export function ProjectCard({ project: p }: { project: ProjectSummary & { thumbnailUrl?: string | null } }) {
+export function ProjectCard({ project: p, base = "/studio" }: { project: ProjectSummary & { thumbnailUrl?: string | null }; base?: "/studio" | "/clipper" }) {
   const ready = p.status === "READY";
   const body = (
     <>
@@ -56,7 +56,7 @@ export function ProjectCard({ project: p }: { project: ProjectSummary & { thumbn
   // Processing projects open too: the studio shows live step progress until they're ready.
   const live = "thumbnailUrl" in p;
   return ready || (live && (p.status === "PROCESSING" || p.status === "FAILED")) ? (
-    <Link href={`/studio/${p.id}`} className={`${className} hover:border-primary/60 hover:shadow-lg hover:shadow-primary/5`}>
+    <Link href={`${base}/${p.id}`} className={`${className} hover:border-primary/60 hover:shadow-lg hover:shadow-primary/5`}>
       {body}
     </Link>
   ) : (

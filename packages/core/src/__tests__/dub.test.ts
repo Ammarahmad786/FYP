@@ -1,19 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { captionFontFor, fitDubLines, isRtl, localizeStyle, mapDubTime, timeWords } from "../dub";
+import { TRANSLATED_PHRASE, captionFontFor, dubPhrases, fitDubLines, isRtl, localizeStyle, mapDubTime, timeWords } from "../dub";
 import { CAPTION_PRESETS } from "../captions/presets";
 
 describe("fitDubLines", () => {
   it("keeps lines that fit at their original time and speed", () => {
-    expect(fitDubLines([{ startMs: 1000, endMs: 3000, speechMs: 1500 }])).toEqual([{ startMs: 1000, endMs: 2500, tempo: 1 }]);
+    expect(fitDubLines([{ startMs: 1000, endMs: 2500, speechMs: 1500 }])).toEqual([{ startMs: 1000, endMs: 2500, tempo: 1 }]);
+  });
+
+  it("slows a short line towards its original length, but only slightly", () => {
+    expect(fitDubLines([{ startMs: 0, endMs: 2000, speechMs: 1900 }])[0]).toEqual({ startMs: 0, endMs: 2000, tempo: 0.95 });
+    expect(fitDubLines([{ startMs: 0, endMs: 6800, speechMs: 4000 }])[0].tempo).toBe(0.88);
   });
 
   it("speeds a long line up just enough to end before the next one", () => {
     const [a] = fitDubLines([
       { startMs: 0, endMs: 2000, speechMs: 2400 },
-      { startMs: 2080, endMs: 4000, speechMs: 1000 },
+      { startMs: 2080, endMs: 4000, speechMs: 1920 },
     ]);
     expect(a.tempo).toBeCloseTo(1.2, 2);
     expect(a.endMs).toBeLessThanOrEqual(2000);
+  });
+
+  it("starts the next line later, if it has time to spare, rather than rush a short one", () => {
+    const [hello, today, first] = fitDubLines([
+      { startMs: 1200, endMs: 2440, speechMs: 1540 },
+      { startMs: 2420, endMs: 5800, speechMs: 2900 },
+      { startMs: 7340, endMs: 13200, speechMs: 4700 },
+    ]);
+    expect(hello).toEqual({ startMs: 1200, endMs: 2740, tempo: 1 });
+    expect(today.startMs).toBe(2820);
+    expect(today.tempo).toBeLessThanOrEqual(1);
+    expect(first.startMs).toBe(7340);
   });
 
   it("caps the speed-up and pushes the next line back instead of overlapping", () => {
@@ -69,5 +86,62 @@ describe("mapDubTime", () => {
     expect(mapDubTime(map, 6000)).toBe(6600);
     expect(mapDubTime(map, 7000)).toBe(7600);
     expect(mapDubTime(map, 500)).toBe(500);
+  });
+});
+
+describe("dubPhrases", () => {
+  // Words of ~300 ms with 50 ms gaps, unless a gap is given.
+  const say = (texts: string[], gaps: Record<number, number> = {}, speaker: string | null = "A") => {
+    let t = 0;
+    return texts.map((text, i) => {
+      t += i ? (gaps[i] ?? 50) : 0;
+      const w = { text, startMs: t, endMs: t + 300, speaker };
+      t += 300;
+      return w;
+    });
+  };
+
+  it("cuts unpunctuated speech at the speaker's pauses", () => {
+    const words = say("a b c d e f g h i j".split(" "), { 5: 500 });
+    expect(dubPhrases(words).map((p) => p.text)).toEqual(["a b c d e", "f g h i j"]);
+  });
+
+  it("keeps a short pause inside a phrase that is still too short", () => {
+    const words = say(["a", "b", "c", "d"], { 1: 500 });
+    expect(dubPhrases(words).map((p) => p.text)).toEqual(["a b c d"]);
+  });
+
+  it("never lets a phrase run past maxMs, cutting at its longest pause", () => {
+    const words = say(Array.from({ length: 40 }, (_, i) => `w${i}`), { 9: 200, 20: 300 });
+    const phrases = dubPhrases(words);
+    expect(phrases.length).toBeGreaterThan(1);
+    for (const p of phrases) expect(p.endMs - p.startMs).toBeLessThanOrEqual(7000);
+    expect(phrases.map((p) => p.text).join(" ")).toBe(words.map((w) => w.text).join(" "));
+  });
+
+  it("ends at sentence marks in any script and at speaker changes", () => {
+    const words = [...say(["नमस्ते", "दोस्तों।", "आज"]), ...say(["hi"], {}, "B").map((w) => ({ ...w, startMs: 2000, endMs: 2300 }))];
+    expect(dubPhrases(words).map((p) => [p.text, p.speaker])).toEqual([
+      ["नमस्ते दोस्तों।", "A"],
+      ["आज", "A"],
+      ["hi", "B"],
+    ]);
+  });
+
+  it("dubs a translated sentence whole, whatever the gaps between its guessed word times", () => {
+    const words = say(["Choose", "your", "topic", "and", "make", "at", "least", "3", "videos.", "Views", "will", "be", "less."], { 3: 400, 5: 950, 7: 1200 });
+    expect(dubPhrases(words).length).toBeGreaterThan(2);
+    expect(dubPhrases(words, TRANSLATED_PHRASE).map((p) => p.text)).toEqual(["Choose your topic and make at least 3 videos.", "Views will be less."]);
+  });
+
+  it("drops fillers but keeps their timing", () => {
+    const words = say(["um", "so", "yes"]).map((w, i) => ({ ...w, isFiller: i === 0 }));
+    expect(dubPhrases(words)).toEqual([{ text: "so yes", startMs: 0, endMs: 1000, speaker: "A" }]);
+  });
+
+  it("skips Whisper's repeated-token loops but keeps real repetition", () => {
+    const loop = say(Array.from({ length: 20 }, (_, i) => (i % 2 ? "-ve" : "-h")));
+    expect(dubPhrases(loop)).toEqual([]);
+    expect(dubPhrases(say(["no,", "no,", "no,", "please"])).map((p) => p.text)).toEqual(["no, no, no, please"]);
   });
 });

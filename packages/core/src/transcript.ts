@@ -1,7 +1,7 @@
 // Turns raw ASR output (Whisper or Deepgram) into the editor's Word model: monotonic timings,
 // filler tags, keyword scores for B-roll / emphasis, and auto-emoji anchors.
 
-import { FILLERS, KEYWORD_EMOJI, SENTENCE_END, STOPWORDS, normalizeToken } from "./text";
+import { CARRY_ON, CLOSING_VERBS, FILLERS, KEYWORD_EMOJI, normalizeToken, SENTENCE_END, STOPWORDS } from "./text";
 import type { Word } from "./types";
 
 /** Provider-neutral word as returned by the ML service or a cloud ASR API. */
@@ -106,6 +106,41 @@ export function segmentSentences(words: Word[], maxGapMs = 1500): Sentence[] {
     if (!next || SENTENCE_END.test(w.text) || next.speaker !== w.speaker || next.startMs - w.endMs > maxGapMs) push(i);
   }
   return out;
+}
+
+/** Longest line used for clips when nothing marks the end of a sentence. */
+const MAX_LINE_MS = 8000;
+/** A sentence that ends in a full stop is trusted for longer. */
+const MAX_SENTENCE_MS = 20_000;
+const MIN_LINE_MS = 1500;
+
+/**
+ * Sentences for choosing clips. Like segmentSentences, but speech transcribed without full stops
+ * (common for Urdu and Hindi) is split where a sentence most likely ended, instead of coming back
+ * as one line as long as the video.
+ */
+export function clipLines(words: Word[], maxGapMs = 1500): Sentence[] {
+  const split = (from: number, to: number): Sentence[] => {
+    const startMs = words[from].startMs;
+    const endMs = words[to].endMs;
+    const limit = SENTENCE_END.test(words[to].text) ? MAX_SENTENCE_MS : MAX_LINE_MS;
+    let best = -1;
+    let bestScore = -Infinity;
+    if (endMs - startMs > limit) {
+      for (let i = from; i < to; i++) {
+        const next = words[i + 1];
+        if (words[i].endMs - startMs < MIN_LINE_MS || endMs - next.startMs < MIN_LINE_MS) continue;
+        // Whisper stretches the next word back over a pause, so a long word counts like a gap.
+        const pause = next.startMs - words[i].endMs + (next.endMs - next.startMs);
+        const score = pause + (CLOSING_VERBS.has(normalizeToken(words[i].text)) ? 1000 : 0) - (CARRY_ON.has(normalizeToken(next.text)) ? 600 : 0);
+        if (score > bestScore) [best, bestScore] = [i, score];
+      }
+    }
+    if (best >= 0) return [...split(from, best), ...split(best + 1, to)];
+    const text = words.slice(from, to + 1).map((w) => w.text).join(" ");
+    return [{ from, to, startMs, endMs, text, speaker: words[from].speaker }];
+  };
+  return segmentSentences(words, maxGapMs).flatMap((s) => split(s.from, s.to));
 }
 
 /** Deepgram pre-recorded response (`/v1/listen?model=nova-3&diarize=true&punctuate=true`). */
