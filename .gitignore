@@ -16,3 +16,4 @@ services/lips/.venv/
 # Reports handed in separately (this repository is public)
 docs/*.docx
 docs/*.pdf
+.DS_Store
