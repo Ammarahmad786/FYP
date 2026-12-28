@@ -5,7 +5,8 @@
 # RustFS stands in for S3/R2. Browsers reach it on localhost:9000 while services use storage:9000;
 # S3_PUBLIC_ENDPOINT makes presigned URLs work from both sides, and the API creates the bucket and
 # its CORS rule on start (S3_AUTO_CREATE_BUCKET). Secrets come from .env (see
-# .env.example); the defaults below are for local use only.
+# .env.example); the defaults below are for local use only. Ports answer only on this machine;
+# scripts/public.sh puts the site online through Tailscale Funnel.
 
 x-backend-env: &backend-env
   # Without sign-in, for a quick look: NODE_ENV=development AUTH_MODE=dev docker compose up
@@ -16,7 +17,7 @@ x-backend-env: &backend-env
   S3_BUCKET: creatorsync
   S3_REGION: us-east-1
   S3_ENDPOINT: http://storage:9000
-  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_PUBLIC_ENDPOINT: ${S3_LOCAL_PUBLIC_URL:-http://localhost:9000}
   S3_ACCESS_KEY_ID: ${S3_LOCAL_ACCESS_KEY:-creatorsync}
   S3_SECRET_ACCESS_KEY: ${S3_LOCAL_SECRET_KEY:-creatorsync-secret}
   S3_AUTO_CREATE_BUCKET: "true"
@@ -79,7 +80,7 @@ services:
     environment:
       RUSTFS_ACCESS_KEY: ${S3_LOCAL_ACCESS_KEY:-creatorsync}
       RUSTFS_SECRET_KEY: ${S3_LOCAL_SECRET_KEY:-creatorsync-secret}
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [storage:/data]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
@@ -99,7 +100,7 @@ services:
   api:
     build: { context: ., target: api }
     environment: *backend-env
-    ports: ["4000:4000"]
+    ports: ["127.0.0.1:4000:4000"]
     depends_on:
       postgres: *healthy
       redis: *healthy
@@ -143,7 +144,7 @@ services:
     environment:
       # Server components reach the API over the Compose network; browsers use the published port.
       API_INTERNAL_URL: http://api:4000
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
     restart: unless-stopped
 

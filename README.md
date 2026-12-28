@@ -57,6 +57,14 @@ All of them go in `.env`, which is never committed. `.env.example` explains each
 Some dubbing models are for non-commercial use only: NLLB-200 and MMS (CC BY-NC) and Wav2Lip (research).
 Replace them before charging real customers for dubbing.
 
+## Putting it online for free
+
+`npm run public` starts the platform on this Mac and opens it to the internet through
+[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel); `npm run public:stop` takes it
+offline. You need the Tailscale app signed in, with HTTPS certificates and Funnel turned on for the account,
+and `S3_LOCAL_SECRET_KEY` in `.env`. The site is only online while the Mac is awake. For an always-on server,
+see [docs/phase-4-deployment.md](docs/phase-4-deployment.md).
+
 ## Layout
 
 ```
