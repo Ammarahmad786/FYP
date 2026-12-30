@@ -92,6 +92,10 @@ enum MediaKind {
   TTS_AUDIO
   RENDER // final MP4
   SUBTITLE // SRT / VTT / ASS / JSON export
+  MATTE // white where a person is (background removal)
+  STEM // speech only / everything but speech
+  TREATED // source with another background or sound
+  TREATED_PROXY
   FACE_TRACKS // face-tracking samples + tracks JSON (reframing input)
 }
 
@@ -139,6 +143,7 @@ enum JobType {
   DUB
   RENDER
   EXPORT_SUBTITLES
+  TREAT
   PUBLISH
 }
 
@@ -156,6 +161,7 @@ enum AspectRatio {
   PORTRAIT_9_16
   SQUARE_1_1
   PORTRAIT_4_5
+  PORTRAIT_2_3
 }
 
 enum CaptionPreset {
@@ -225,6 +231,9 @@ enum OverlayOrigin {
 enum ExportFormat {
   MP4
   MOV
+  AVI
+  MKV
+  WEBM
   MP3
   WAV
   SRT

@@ -44,6 +44,11 @@ const schema = z.object({
   COOKIE_DOMAIN: z.string().default(""),
   GOOGLE_CLIENT_ID: z.string().default(""),
   GOOGLE_CLIENT_SECRET: z.string().default(""),
+  /** Developer apps for publishing (social.ts). YouTube uses the Google keys above. */
+  INSTAGRAM_APP_ID: z.string().default(""),
+  INSTAGRAM_APP_SECRET: z.string().default(""),
+  TIKTOK_CLIENT_KEY: z.string().default(""),
+  TIKTOK_CLIENT_SECRET: z.string().default(""),
   /** The administrator, created on API start when both are set. */
   ADMIN_EMAIL: z.string().default(""),
   ADMIN_PASSWORD: z.string().default(""),

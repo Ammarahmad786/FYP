@@ -5,13 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Clapperboard, Copy, Download, Loader2, PenLine, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { hookOptions, snapToWords, type HookKind } from "@creatorsync/core/clips";
+import { hookOptions, snapToWords, type ClipLength, type HookKind } from "@creatorsync/core/clips";
 import { CAPTION_LIBRARY, libraryStyle } from "@creatorsync/core/captions/presets";
 import { localizeStyle } from "@creatorsync/core/dub";
 import { cleanupCuts } from "@creatorsync/core/edl";
 import { clipSegments, outputDurationOf } from "@creatorsync/core/render";
 import { ASPECT_RATIOS, type AspectRatio, type CaptionStyle, type Clip, type ProjectData, type Range } from "@creatorsync/core/types";
 import { ScoreRing } from "@/components/score-ring";
+import { PublishDialog } from "@/components/publish-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useMe } from "@/hooks/use-me";
 import { createExport, findClips, getExport, updateClip, type ExportStatus } from "@/lib/api";
 import { formatClock, formatDuration } from "@/lib/format";
 import { loadScriptFont } from "@/lib/script-fonts";
@@ -46,6 +48,7 @@ export function ClipperView({ project }: { project: ProjectData }) {
   const [styleId, setStyleId] = useState(STYLES[0].id);
   const [captions, setCaptions] = useState(true);
   const [tidy, setTidy] = useState(false);
+  const [length, setLength] = useState<ClipLength>("short");
   const [searching, setSearching] = useState(false);
   const router = useRouter();
 
@@ -71,7 +74,7 @@ export function ClipperView({ project }: { project: ProjectData }) {
   const search = async () => {
     setSearching(true);
     try {
-      await findClips(project.id);
+      await findClips(project.id, length);
       router.refresh();
     } catch (e) {
       setSearching(false);
@@ -131,9 +134,22 @@ export function ClipperView({ project }: { project: ProjectData }) {
         <label className="flex items-center gap-2">
           <Switch checked={tidy} onCheckedChange={setTidy} /> Remove pauses and filler words
         </label>
-        <Button size="sm" variant="outline" className="ml-auto" disabled={searching} onClick={search}>
+        <div className="ml-auto flex items-center gap-2">
+          <Select value={length} onValueChange={(v) => setLength(v as ClipLength)} disabled={searching}>
+            <SelectTrigger aria-label="Clip length" className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="short">15–60 seconds</SelectItem>
+              <SelectItem value="minute" disabled={project.durationMs < 75_000}>
+                About 1 minute
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <Button size="sm" variant="outline" disabled={searching} onClick={search}>
           {searching ? <Loader2 className="animate-spin" /> : <Sparkles />} {clips.length ? "Find more clips" : "Find clips"}
-        </Button>
+          </Button>
+        </div>
       </section>
 
       {clips.length ? (
@@ -305,6 +321,7 @@ function ClipCard({ project, clip, cuts, style, captions, playing, onPlayingChan
         <ClipDownload
           request={{ projectId: project.id, clipId: clip.id, format: "MP4", aspectRatio, layout, burnCaptions: captions, style, cuts, intro: chosen.range }}
           version={JSON.stringify([startMs, endMs, clip.title, aspectRatio, chosen.range, captions, style.name, cuts.length])}
+          post={{ title: clip.title, caption: [clip.hook, clip.hashtags.join(" ")].filter(Boolean).join("\n\n") }}
         />
       </div>
     </article>
@@ -312,7 +329,9 @@ function ClipCard({ project, clip, cuts, style, captions, playing, onPlayingChan
 }
 
 /** Renders the clip, then offers the file. Any later change to the clip asks for a new render. */
-function ClipDownload({ request, version }: { request: Parameters<typeof createExport>[0]; version: string }) {
+function ClipDownload({ request, version, post }: { request: Parameters<typeof createExport>[0]; version: string; post: { title: string; caption: string } }) {
+  // The API refuses more than the plan allows (720p on Free).
+  const resolution = (useMe()?.usage.maxExportHeight ?? 720) >= 1080 ? 1080 : 720;
   const [job, setJob] = useState<{ version: string; exportId: string | null; status: ExportStatus | null } | null>(null);
   const current = job?.version === version ? job : null;
   const exportId = current?.exportId;
@@ -339,7 +358,7 @@ function ClipDownload({ request, version }: { request: Parameters<typeof createE
   const start = async () => {
     setJob({ version, exportId: null, status: null });
     try {
-      const { exportId } = await createExport(request);
+      const { exportId } = await createExport({ ...request, resolution });
       setJob({ version, exportId, status: null });
     } catch (e) {
       setJob(null);
@@ -349,11 +368,14 @@ function ClipDownload({ request, version }: { request: Parameters<typeof createE
 
   if (status?.status === "COMPLETED" && status.downloadUrl) {
     return (
-      <Button asChild className="w-full sm:w-auto">
-        <a href={status.downloadUrl}>
-          <Download /> Download{status.sizeBytes ? ` · ${(status.sizeBytes / 1e6).toFixed(1)} MB` : ""}
-        </a>
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild className="w-full sm:w-auto">
+          <a href={status.downloadUrl}>
+            <Download /> Download{status.sizeBytes ? ` · ${(status.sizeBytes / 1e6).toFixed(1)} MB` : ""}
+          </a>
+        </Button>
+        <PublishDialog exportId={status.id} {...post} className="h-9 w-full px-4 text-sm sm:w-auto" />
+      </div>
     );
   }
   if (current && !finished) {

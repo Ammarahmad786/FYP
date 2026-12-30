@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import asr, dub, faces, lipsync, voiceclone
+from . import asr, dub, faces, lipsync, matte, separate, voiceclone
 from .download import download
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -90,10 +90,23 @@ class LipSyncRequest(BaseModel):
     targets: list[LipTarget] = Field(max_length=20000)
 
 
+class MatteRequest(BaseModel):
+    video_url: str
+    output_url: str
+
+
+class SeparateRequest(BaseModel):
+    """`audio_url` is 44.1 kHz audio."""
+
+    audio_url: str
+    speech_url: str
+    music_url: str
+
+
 @app.get("/healthz")
 def healthz() -> dict[str, Any]:
     lips = lipsync.engine()
-    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lips is not None, "lipsync_engine": lips, "voice_clone": voiceclone.available(), "tts": ["piper", "mms"]}
+    return {"ok": True, "asr_model": asr.default_model_name(), "diarization": asr.diarization_backend(), "face_detector": faces.detector_name(), "lipsync": lips is not None, "lipsync_engine": lips, "voice_clone": voiceclone.available(), "matte": matte.available(), "separate": separate.available(), "tts": ["piper", "mms"]}
 
 
 @app.post("/v1/transcribe")
@@ -201,6 +214,30 @@ def lip_sync(req: LipSyncRequest) -> StreamingResponse:
     def work(progress: Callable[[float], None]) -> dict[str, Any]:
         with download(req.video_url, suffix=".mp4") as video, download(req.audio_url, suffix=".wav") as audio:
             return lipsync.run(video, audio, [t.model_dump() for t in req.targets], req.output_url, progress)
+
+    return _stream(work)
+
+
+@app.post("/v1/matte")
+def matte_video(req: MatteRequest) -> StreamingResponse:
+    if not matte.available():
+        raise HTTPException(422, f"No background removal model: install {matte.checkpoint_path()}")
+
+    def work(progress: Callable[[float], None]) -> dict[str, Any]:
+        with download(req.video_url, suffix=".mp4") as path:
+            return matte.run(path, req.output_url, progress)
+
+    return _stream(work)
+
+
+@app.post("/v1/separate")
+def separate_audio(req: SeparateRequest) -> StreamingResponse:
+    if not separate.available():
+        raise HTTPException(422, f"No speech separation model: install {separate.checkpoint_path()}")
+
+    def work(progress: Callable[[float], None]) -> dict[str, Any]:
+        with download(req.audio_url, suffix=".flac") as path:
+            return separate.run(path, req.speech_url, req.music_url, progress)
 
     return _stream(work)
 

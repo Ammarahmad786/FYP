@@ -3,7 +3,7 @@
 import { TEMPLATES, type Template } from "@creatorsync/core/templates";
 import { cn } from "@/lib/utils";
 
-const SHAPE = { PORTRAIT_9_16: "h-14 w-8", SQUARE_1_1: "size-12", PORTRAIT_4_5: "h-14 w-11", LANDSCAPE_16_9: "h-9 w-16" } as const;
+const SHAPE = { PORTRAIT_9_16: "h-14 w-8", SQUARE_1_1: "size-12", PORTRAIT_4_5: "h-14 w-11", PORTRAIT_2_3: "h-14 w-9", LANDSCAPE_16_9: "h-9 w-16" } as const;
 
 /** A small drawing of the frame: its shape, who is in it, and whether it has captions. */
 export function TemplateShape({ template: t }: { template: Template }) {

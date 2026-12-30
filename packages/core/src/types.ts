@@ -3,7 +3,7 @@
 
 import type { EditorDoc, ProjectAsset } from "./timeline";
 
-export type AspectRatio = "LANDSCAPE_16_9" | "PORTRAIT_9_16" | "SQUARE_1_1" | "PORTRAIT_4_5";
+export type AspectRatio = "LANDSCAPE_16_9" | "PORTRAIT_9_16" | "SQUARE_1_1" | "PORTRAIT_4_5" | "PORTRAIT_2_3";
 export type CaptionPreset = "HORMOZI" | "KARAOKE" | "MINIMALIST" | "CYBERPUNK" | "BOLD_POP" | "CUSTOM";
 export type CaptionAnimation = "NONE" | "POP" | "BOUNCE" | "KARAOKE_FILL" | "TYPEWRITER" | "FADE";
 export type TextAlign = "LEFT" | "CENTER" | "RIGHT";
@@ -15,6 +15,7 @@ export const ASPECT_RATIOS: Record<AspectRatio, { label: string; w: number; h: n
   PORTRAIT_9_16: { label: "9:16", w: 9, h: 16 },
   SQUARE_1_1: { label: "1:1", w: 1, h: 1 },
   PORTRAIT_4_5: { label: "4:5", w: 4, h: 5 },
+  PORTRAIT_2_3: { label: "2:3", w: 2, h: 3 },
   LANDSCAPE_16_9: { label: "16:9", w: 16, h: 9 },
 };
 

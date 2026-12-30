@@ -12,7 +12,9 @@ import { dubAudio, lipSync } from "./steps/dub";
 import { trackFaces } from "./steps/faces";
 import { finalizeIngest } from "./steps/finalize";
 import { prepareAudio, transcodeProxy } from "./steps/media";
+import { publishPost } from "./steps/publish";
 import { renderExport } from "./steps/render";
+import { treatSource } from "./steps/treat";
 import { transcribe } from "./steps/transcribe";
 
 const processor = makeProcessor({
@@ -25,6 +27,8 @@ const processor = makeProcessor({
   render_export: renderExport,
   dub_audio: dubAudio,
   lip_sync: lipSync,
+  treat_source: treatSource,
+  publish_post: publishPost,
 });
 
 const CONCURRENCY: Record<QueueName, number> = { media: 2, asr: 1, vision: 2, llm: 5, render: 1 };

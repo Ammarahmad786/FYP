@@ -11,7 +11,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
-from . import urdu
+from . import omni, urdu
 
 log = logging.getLogger("ml.asr")
 
@@ -92,6 +92,8 @@ def transcribe(
     task: str = "transcribe",
 ) -> dict[str, Any]:
     translating = task == "translate"
+    if not translating and not model_name and omni.handles(language):
+        return _transcribe_omni(path, language, 1.0, diarize, progress)
     name = translate_model_name() if translating else (model_name or default_model_name(language))
     with _model_lock:
         model = _load_model(name)
@@ -101,6 +103,8 @@ def transcribe(
         # prompt below would nudge non-English speech toward English.
         _, detected = model.transcribe(path, vad_filter=True)
         language = detected.language
+        if not translating and not model_name and omni.handles(language):
+            return _transcribe_omni(path, language, float(detected.language_probability), diarize, progress)
         if not translating and not model_name and default_model_name(language) != name:
             name = default_model_name(language)
             with _model_lock:
@@ -147,16 +151,7 @@ def transcribe(
     if not translating and info.language == "ur":
         log.info("corrected the spelling of %d Urdu word(s)", urdu.correct(words))
 
-    diarized = False
-    backend = diarization_backend() if diarize else None
-    if backend == "pyannote":
-        _assign_speakers(words, _diarize(path))
-        diarized = True
-    elif backend == "ecapa":
-        from . import diarize as ecapa
-
-        ecapa.diarize(path, words)
-        diarized = True
+    backend = _add_speakers(path, words) if diarize else None
     progress(1.0)
 
     return {
@@ -166,10 +161,39 @@ def transcribe(
         "language_probability": round(float(info.language_probability), 3),
         "duration_ms": round(info.duration * 1000),
         "model": f"faster-whisper/{name}",
-        "diarized": diarized,
-        "diarization": backend if diarized else None,
+        "diarized": backend is not None,
+        "diarization": backend,
         "words": words,
     }
+
+
+def _transcribe_omni(path: str, language: str, probability: float, diarize: bool, progress: Callable[[float], None]) -> dict[str, Any]:
+    """Punjabi and Pashto, which Whisper gets almost entirely wrong."""
+    words, seconds = omni.transcribe(path, lambda p: progress(0.85 * p))
+    backend = _add_speakers(path, words) if diarize else None
+    progress(1.0)
+    return {
+        "language": language,
+        "detected_language": language,
+        "language_probability": round(probability, 3),
+        "duration_ms": round(seconds * 1000),
+        "model": "omniasr-ctc-1b-v2",
+        "diarized": backend is not None,
+        "diarization": backend,
+        "words": words,
+    }
+
+
+def _add_speakers(path: str, words: list[dict[str, Any]]) -> str | None:
+    """Labels each word with its speaker; returns what did it, or None when nothing can."""
+    backend = diarization_backend()
+    if backend == "pyannote":
+        _assign_speakers(words, _diarize(path))
+    elif backend == "ecapa":
+        from . import diarize as ecapa
+
+        ecapa.diarize(path, words)
+    return backend
 
 
 HYPHENATED = re.compile(r"-[^\W\d_]")

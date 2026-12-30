@@ -1,4 +1,4 @@
-import { generateCandidates, overlapRatio, selectClips } from "@creatorsync/core/clips";
+import { clipWindow, generateCandidates, overlapRatio, selectClips } from "@creatorsync/core/clips";
 import { mapDubTime, type DubMapEntry } from "@creatorsync/core/dub";
 import { prisma } from "@creatorsync/db";
 import { rankWithClaude } from "../clips/llm";
@@ -16,12 +16,9 @@ export const analyzeVirality: StepHandler = async ({ data, progress, log }) => {
   const project = await prisma.project.findUniqueOrThrow({ where: { id: data.projectId }, select: { name: true, dubOfId: true, editorSettings: true } });
   // A dub keeps the original's clips (chosen on the original language), moved onto its own timeline.
   // If the original has none, the dub looks for its own.
-  if (project.dubOfId && (await prisma.clip.count({ where: { projectId: project.dubOfId, status: { not: "REJECTED" } } }))) return copyClipsFromOriginal(data.projectId, project.dubOfId, source.id, transcript.id, (project.editorSettings as { dubMap?: DubMapEntry[] }).dubMap ?? [], log);
+  if (project.dubOfId && data.clipLength !== "minute" && (await prisma.clip.count({ where: { projectId: project.dubOfId, status: { not: "REJECTED" } } }))) return copyClipsFromOriginal(data.projectId, project.dubOfId, source.id, transcript.id, (project.editorSettings as { dubMap?: DubMapEntry[] }).dubMap ?? [], log);
 
-  // Short videos get proportionally shorter clips; a 40 s upload can still yield a 15 s highlight.
-  const duration = source.durationMs ?? 0;
-  const maxMs = Math.min(60_000, Math.max(12_000, duration * 0.6));
-  const options = { minMs: Math.min(15_000, maxMs * 0.5), maxMs, targetMs: Math.min(35_000, maxMs * 0.7) };
+  const options = clipWindow(source.durationMs ?? 0, data.clipLength);
 
   // Clips the user edited, downloaded or removed stay as they are, and aren't suggested a second time.
   const settled = await prisma.clip.findMany({ where: { projectId: data.projectId, status: { not: "SUGGESTED" } }, select: { startMs: true, endMs: true } });

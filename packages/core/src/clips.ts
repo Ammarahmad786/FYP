@@ -34,6 +34,16 @@ export interface ClipCandidate {
   hashtags: string[];
 }
 
+export type ClipLength = "short" | "minute";
+
+/** Search window for a video. Short videos get proportionally shorter clips; a 40 s upload can still yield a 15 s highlight. */
+export function clipWindow(durationMs: number, length: ClipLength = "short"): Pick<ClipOptions, "minMs" | "maxMs" | "targetMs"> {
+  // "minute" makes highlights of about 60 s, once the video is long enough to choose from.
+  if (length === "minute" && durationMs >= 75_000) return { minMs: 45_000, maxMs: 65_000, targetMs: 60_000 };
+  const maxMs = Math.min(60_000, Math.max(12_000, durationMs * 0.6));
+  return { minMs: Math.min(15_000, maxMs * 0.5), maxMs, targetMs: Math.min(35_000, maxMs * 0.7) };
+}
+
 /** Weighted 0–100 total of a breakdown. */
 export function totalScore(b: ScoreBreakdown): number {
   const sum = (Object.keys(SCORE_WEIGHTS) as (keyof ScoreBreakdown)[]).reduce((s, k) => s + b[k] * SCORE_WEIGHTS[k], 0);

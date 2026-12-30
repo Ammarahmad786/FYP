@@ -47,6 +47,7 @@ describe("render planning", () => {
     expect(outputSize("PORTRAIT_9_16", 1080)).toEqual({ width: 1080, height: 1920 });
     expect(outputSize("LANDSCAPE_16_9", 2160)).toEqual({ width: 3840, height: 2160 });
     expect(outputSize("PORTRAIT_4_5", 1080)).toEqual({ width: 1080, height: 1350 });
+    expect(outputSize("PORTRAIT_2_3", 1080)).toEqual({ width: 1080, height: 1620 });
   });
 });
 

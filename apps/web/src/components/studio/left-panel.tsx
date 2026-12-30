@@ -12,6 +12,7 @@ import {
   Search,
   Sparkles,
   Type,
+  Wand2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -37,6 +38,7 @@ import { ASPECT_RATIOS, type Clip, type Word } from "@creatorsync/core/types";
 import { ScoreRing } from "@/components/score-ring";
 import { cn } from "@/lib/utils";
 import { CaptionText } from "@creatorsync/core/captions/renderer";
+import { EnhancePanel } from "./left/enhance-panel";
 import { MediaPanel } from "./left/media-panel";
 import { TextPanel } from "./left/text-panel";
 
@@ -46,6 +48,7 @@ const TABS: { id: LeftTab; label: string; icon: ComponentType<{ className?: stri
   { id: "captions", label: "Captions", icon: Captions },
   { id: "clips", label: "AI Clips", icon: Sparkles },
   { id: "translate", label: "Translate", icon: Languages },
+  { id: "enhance", label: "Enhance", icon: Wand2 },
   { id: "brand", label: "Brand", icon: Palette },
 ];
 
@@ -81,6 +84,7 @@ export function LeftPanel() {
             {tab === "captions" && <CaptionPresetsPanel />}
             {tab === "clips" && <ClipsPanel />}
             {tab === "translate" && <TranslatePanel />}
+            {tab === "enhance" && <EnhancePanel />}
             {tab === "brand" && <BrandPanel />}
           </div>
         </ScrollArea>

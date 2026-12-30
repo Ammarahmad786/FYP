@@ -12,8 +12,10 @@ import { adminRoutes } from "./routes/admin";
 import { authRoutes } from "./routes/auth";
 import { billingRoutes } from "./routes/billing";
 import { eventRoutes } from "./routes/events";
+import { treatmentRoutes } from "./routes/treatment";
 import { exportRoutes } from "./routes/exports";
 import { projectRoutes } from "./routes/projects";
+import { socialRoutes } from "./routes/social";
 import { storageRoutes } from "./routes/storage";
 import { uploadRoutes } from "./routes/uploads";
 
@@ -79,6 +81,8 @@ export async function buildApp() {
   await app.register(uploadRoutes);
   await app.register(projectRoutes);
   await app.register(exportRoutes);
+  await app.register(treatmentRoutes);
+  await app.register(socialRoutes);
   await app.register(eventRoutes);
   await app.register(billingRoutes);
 

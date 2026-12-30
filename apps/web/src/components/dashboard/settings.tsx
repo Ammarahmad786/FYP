@@ -8,6 +8,7 @@ import { FormError, MIN_PASSWORD_LENGTH, PasswordField, TextField } from "@/comp
 import { Button } from "@/components/ui/button";
 import { refreshMe, useMe } from "@/hooks/use-me";
 import { updateProfile, type Me } from "@/lib/api";
+import { SocialAccounts } from "./social-accounts";
 import { changePassword, signOut } from "@/lib/auth";
 import { shortDate } from "@/lib/billing-format";
 import { PLANS } from "@creatorsync/core/plans";
@@ -19,6 +20,11 @@ export function SettingsView() {
     <div className="mt-8 space-y-6">
       <Profile me={me} />
       <Subscription me={me} />
+      <div id="social" className="scroll-mt-6">
+        <Card title="Social accounts" detail="Connect the accounts you publish to.">
+          <SocialAccounts />
+        </Card>
+      </div>
       <Security me={me} />
     </div>
   );

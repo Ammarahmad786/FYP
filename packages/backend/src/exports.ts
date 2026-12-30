@@ -4,6 +4,10 @@
 
 import { z } from "zod";
 
+/** Video files the export can write. */
+export const VIDEO_FORMATS = ["MP4", "MOV", "MKV", "WEBM", "AVI"] as const;
+export const isVideoFormat = (f: string): f is (typeof VIDEO_FORMATS)[number] => (VIDEO_FORMATS as readonly string[]).includes(f);
+
 const range = z.object({ startMs: z.number().int().nonnegative(), endMs: z.number().int().positive() }).refine((r) => r.endMs > r.startMs);
 
 export const captionStyleSchema = z.object({
@@ -37,8 +41,11 @@ const colour = z.string().max(64);
 const volume = z.number().min(0).max(2);
 const unit = z.number().min(0).max(1);
 
+/** core/look Look. */
+const lookSchema = z.object({ brightness: z.number().min(0).max(2), contrast: z.number().min(0).max(2), saturation: z.number().min(0).max(2), warmth: unit });
+
 /** core/timeline Segment. */
-export const segmentSchema = z.object({ id: z.string().min(1).max(64), startMs: ms, endMs: ms, volume, frameX: unit.nullable() }).refine((s) => s.endMs > s.startMs, "A clip must end after it starts");
+export const segmentSchema = z.object({ id: z.string().min(1).max(64), startMs: ms, endMs: ms, volume, frameX: unit.nullable(), look: lookSchema.nullish() }).refine((s) => s.endMs > s.startMs, "A clip must end after it starts");
 
 /** core/timeline TimelineItem. */
 export const itemSchema = z
@@ -54,10 +61,10 @@ const wordEdits = z.record(z.string().max(64), z.string().max(120));
 export const exportRequestSchema = z.object({
   projectId: z.string(),
   clipId: z.string().nullish(),
-  format: z.enum(["MP4", "MP3", "WAV", "SRT", "VTT", "ASS", "TXT", "JSON"]),
+  format: z.enum([...VIDEO_FORMATS, "MP3", "WAV", "SRT", "VTT", "ASS", "TXT", "JSON"]),
   resolution: z.union([z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)]).default(1080),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(60)]).default(30),
-  aspectRatio: z.enum(["PORTRAIT_9_16", "SQUARE_1_1", "PORTRAIT_4_5", "LANDSCAPE_16_9"]).default("PORTRAIT_9_16"),
+  aspectRatio: z.enum(["PORTRAIT_9_16", "SQUARE_1_1", "PORTRAIT_4_5", "PORTRAIT_2_3", "LANDSCAPE_16_9"]).default("PORTRAIT_9_16"),
   layout: z.enum(["SINGLE_SPEAKER", "SPLIT_SCREEN", "GRID"]).default("SINGLE_SPEAKER"),
   burnCaptions: z.boolean().default(true),
   style: captionStyleSchema.optional(),
@@ -77,7 +84,10 @@ export type ExportRequest = z.infer<typeof exportRequestSchema>;
 
 /** What the worker reads from Export.settings. */
 export type ExportSettings = Pick<ExportRequest, "aspectRatio" | "layout" | "style" | "cuts" | "intro" | "watermark" | "segments"> &
-  Partial<Pick<ExportRequest, "items" | "wordEdits" | "offTracks">>;
+  Partial<Pick<ExportRequest, "items" | "wordEdits" | "offTracks">> & {
+    /** Copy of the source with another background or sound (treatment.ts), as it was at export time. */
+    treatedMediaId?: string | null;
+  };
 
 /** What the editor saves (core/timeline EditorDoc). An empty main track is allowed: people do clear it. */
 export const editorDocSchema = z.object({

@@ -11,6 +11,7 @@ import { initialDoc } from "@creatorsync/core/templates";
 import type { EditorDoc } from "@creatorsync/core/timeline";
 import type { Clip, ClipLayout, DerivedAsset, ProjectData, ProjectSummary, ScoreBreakdown } from "@creatorsync/core/types";
 import { prisma, type MediaFile, type MediaKind } from "@creatorsync/db";
+import { treatedMedia } from "@creatorsync/backend/treatment";
 import { authenticate, requireRole } from "../auth";
 import { ASSET_KINDS, httpError, toAsset } from "./uploads";
 
@@ -70,13 +71,14 @@ export async function projectRoutes(app: FastifyInstance) {
       transcript ? prisma.speaker.findMany({ where: { transcriptId: transcript.id }, orderBy: { label: "asc" } }) : [],
       prisma.clip.findMany({ where: { projectId: project.id, status: { not: "REJECTED" } }, orderBy: [{ rank: "asc" }, { viralScore: "desc" }], include: { socialCopies: true } }),
       prisma.mediaFile.findMany({ where: { parentId: source.id, status: "READY", kind: { not: "RENDER" } } }),
-      prisma.processingJob.findMany({ where: { projectId: project.id, type: { not: "RENDER" } }, orderBy: { queuedAt: "desc" }, take: 12 }),
+      prisma.processingJob.findMany({ where: { projectId: project.id, type: { notIn: ["RENDER", "TREAT", "PUBLISH"] } }, orderBy: { queuedAt: "desc" }, take: 12 }),
       project.dubOfId ? prisma.project.findUnique({ where: { id: project.dubOfId }, select: { id: true, name: true } }) : null,
       prisma.project.findMany({ where: { dubOfId: project.id, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { id: true, dubLanguage: true, status: true, createdAt: true } }),
       prisma.mediaFile.findMany({ where: { projectId: project.id, kind: { in: ASSET_KINDS }, status: "READY", deletedAt: null }, orderBy: { createdAt: "desc" } }),
     ]);
 
     const store = storage();
+    const treated = await treatedMedia(project.editorSettings);
     const derivedOf = (kind: MediaKind) => derived.find((d) => d.kind === kind);
     const url = async (m: MediaFile | undefined) => (m ? store.signGet(m.storageKey) : null);
 
@@ -119,8 +121,8 @@ export async function projectRoutes(app: FastifyInstance) {
       brandKit: { id: "default", name: workspace.name, primaryColor: "#F5B700", secondaryColor: "#FF7A1A", accentColor: "#22D3EE", watermarkText: workspace.name },
       status: project.status,
       media: {
-        sourceUrl: await url(source),
-        proxyUrl: await url(derivedOf("PROXY")),
+        sourceUrl: await url(treated?.source ?? source),
+        proxyUrl: await url(treated ? (treated.proxy ?? treated.source) : derivedOf("PROXY")),
         thumbnailUrl: await url(derivedOf("THUMBNAIL")),
         waveformUrl: await url(derivedOf("WAVEFORM")),
       },
@@ -179,7 +181,8 @@ export async function projectRoutes(app: FastifyInstance) {
     requireRole(req, "EDITOR");
     const project = await ownedProject(req.params.id, req.principal.workspaceId);
     if (project.status !== "READY" || !project.sourceMedia) throw httpError(409, "The project has not finished processing");
-    const jobId = await enqueueFindClips(prisma, { workspaceId: project.workspaceId, projectId: project.id, mediaFileId: project.sourceMedia.id, requestedById: req.principal.userId });
+    const { length } = z.object({ length: z.enum(["short", "minute"]).default("short") }).parse(req.body ?? {});
+    const jobId = await enqueueFindClips(prisma, { workspaceId: project.workspaceId, projectId: project.id, mediaFileId: project.sourceMedia.id, requestedById: req.principal.userId, clipLength: length });
     return { jobId };
   });
 

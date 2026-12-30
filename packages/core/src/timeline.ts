@@ -11,6 +11,7 @@
 // time (position in the edited result; the playhead and items use it).
 
 import { mergeRanges } from "./edl";
+import { sameLook, type Look } from "./look";
 import type { AspectRatio, CaptionStyle, ClipLayout, Range, Word } from "./types";
 
 /** A piece of the source video. startMs/endMs are source time. */
@@ -20,6 +21,8 @@ export interface Segment extends Range {
   volume: number;
   /** Horizontal centre of the crop (0–1); null follows the speaker automatically. */
   frameX: number | null;
+  /** Colour filter; absent = as recorded. */
+  look?: Look | null;
 }
 
 export type TrackKind = "TEXT" | "OVERLAY" | "AUDIO";
@@ -190,7 +193,7 @@ export function restoreToSource(segments: Segment[], sourceMs: number, durationM
   };
   const before = segments.findIndex((s) => s.endMs === gap.startMs);
   const after = segments.findIndex((s) => s.startMs === gap.endMs);
-  const joins = before >= 0 && after === before + 1 && segments[before].volume === segments[after].volume && segments[before].frameX === segments[after].frameX;
+  const joins = before >= 0 && after === before + 1 && segments[before].volume === segments[after].volume && segments[before].frameX === segments[after].frameX && sameLook(segments[before].look, segments[after].look);
   if (joins) return segments.flatMap((s, i) => (i === before ? [{ ...s, endMs: segments[after].endMs }] : i === after ? [] : [s]));
   if (before >= 0) return segments.map((s, i) => (i === before ? { ...s, endMs: gap.endMs } : s));
   if (after >= 0) return segments.map((s, i) => (i === after ? { ...s, startMs: gap.startMs } : s));
@@ -244,7 +247,7 @@ export function joinSegments(segments: Segment[]): Segment[] {
   const out: Segment[] = [];
   for (const s of segments) {
     const last = out[out.length - 1];
-    if (last && last.endMs === s.startMs && last.volume === s.volume && last.frameX === s.frameX) last.endMs = s.endMs;
+    if (last && last.endMs === s.startMs && last.volume === s.volume && last.frameX === s.frameX && sameLook(last.look, s.look)) last.endMs = s.endMs;
     else out.push({ ...s });
   }
   return out;

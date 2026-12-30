@@ -15,11 +15,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { refreshMe } from "@/hooks/use-me";
 import { ApiError, uploadFile } from "@/lib/api";
+import { LANGUAGES } from "@creatorsync/core/languages";
 import { DEFAULT_TEMPLATE } from "@creatorsync/core/templates";
 import { cn } from "@/lib/utils";
 import { TemplatePicker } from "./template-picker";
+
+const AUTO = "auto";
+// The platform's main languages first. Detection often takes Punjabi for Hindi, so it can be chosen.
+const FIRST = ["ur", "en", "ps", "pa"];
+const SPOKEN = [...FIRST.map((code) => LANGUAGES.find((l) => l.code === code)!), ...LANGUAGES.filter((l) => !FIRST.includes(l.code)).sort((a, b) => a.name.localeCompare(b.name))];
 
 interface NewProjectDialogProps {
   base?: "/studio" | "/clipper";
@@ -37,6 +45,7 @@ export function NewProjectDialog({ base = "/studio", label = "New project", temp
   const [progress, setProgress] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [template, setTemplate] = useState(initialTemplate);
+  const [language, setLanguage] = useState(AUTO);
   const router = useRouter();
 
   const start = async () => {
@@ -44,7 +53,7 @@ export function NewProjectDialog({ base = "/studio", label = "New project", temp
     abort.current = new AbortController();
     setProgress(0);
     try {
-      const projectId = await uploadFile(file, setProgress, { signal: abort.current.signal, template: base === "/studio" ? template : undefined });
+      const projectId = await uploadFile(file, setProgress, { signal: abort.current.signal, template: base === "/studio" ? template : undefined, language: language === AUTO ? undefined : language });
       refreshMe();
       toast.success("Upload complete", { description: "Transcribing and finding clips. This page updates as each step finishes." });
       router.push(`${base}/${projectId}`);
@@ -109,17 +118,35 @@ export function NewProjectDialog({ base = "/studio", label = "New project", temp
             <>
               <UploadCloud className="size-8 text-muted-foreground" />
               <span className="font-medium">Drop a video here or click to browse</span>
-              <span className="text-xs text-muted-foreground">MP4, MOV, MKV, WebM, MP3, WAV</span>
+              <span className="text-xs text-muted-foreground">MP4, MOV, AVI, MKV, WebM, MP3, WAV</span>
             </>
           )}
           <input
             type="file"
             disabled={progress !== null}
-            accept="video/*,audio/*"
+            accept="video/*,audio/*,.mkv,.avi"
             className="sr-only"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
         </label>
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="spoken-language" className="text-xs text-muted-foreground">
+            Language spoken
+          </Label>
+          <Select value={language} onValueChange={setLanguage} disabled={progress !== null}>
+            <SelectTrigger id="spoken-language" className="w-52">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={AUTO}>Detect it for me</SelectItem>
+              {SPOKEN.map((l) => (
+                <SelectItem key={l.code} value={l.code}>
+                  {l.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         {base === "/studio" && (
           <fieldset disabled={progress !== null}>
             <legend className="mb-2 text-xs font-medium text-muted-foreground">Start from</legend>

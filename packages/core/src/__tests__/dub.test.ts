@@ -42,6 +42,30 @@ describe("fitDubLines", () => {
     expect(b.startMs).toBeGreaterThanOrEqual(a.endMs + 80);
   });
 
+  it("never talks past the end of the video", () => {
+    const lines = [
+      { startMs: 1000, endMs: 3000, speechMs: 2000 },
+      { startMs: 6000, endMs: 9000, speechMs: 5400 },
+    ];
+    // Sped up to 4000 ms, the last line still needs 1000 ms of the pause before it.
+    const [a, b] = fitDubLines(lines, { totalMs: 9000 });
+    expect(a).toEqual({ startMs: 1000, endMs: 3000, tempo: 1 });
+    expect(b).toEqual({ startMs: 5000, endMs: 9000, tempo: 1.35 });
+  });
+
+  it("speaks faster everywhere when the pauses are not enough", () => {
+    const lines = [
+      { startMs: 0, endMs: 2000, speechMs: 3000 },
+      { startMs: 2000, endMs: 4000, speechMs: 3000 },
+    ];
+    const placed = fitDubLines(lines, { totalMs: 4000 });
+    expect(placed[0].startMs).toBeGreaterThanOrEqual(0);
+    expect(placed[1].endMs).toBeLessThanOrEqual(4000);
+    expect(placed[1].startMs).toBeGreaterThanOrEqual(placed[0].endMs + 80);
+    expect(placed[1].tempo).toBeGreaterThan(1.35);
+    expect(placed[1].tempo).toBeLessThan(1.7);
+  });
+
   it("uses the pause after a line before speeding up", () => {
     const [a] = fitDubLines([
       { startMs: 0, endMs: 1000, speechMs: 1800 },

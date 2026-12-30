@@ -25,9 +25,9 @@ interface AsrResult {
   words: RawWord[];
 }
 
-async function whisper(audioUrl: string, onProgress: (p: number) => void): Promise<AsrResult> {
+async function whisper(audioUrl: string, language: string | null, onProgress: (p: number) => void): Promise<AsrResult> {
   // No model: the ML service picks it by spoken language (WHISPER_MODEL, WHISPER_MODEL_UR).
-  const r = await callMl<MlTranscript>("/v1/transcribe", { audio_url: audioUrl, diarize: true }, onProgress);
+  const r = await callMl<MlTranscript>("/v1/transcribe", { audio_url: audioUrl, language, diarize: true }, onProgress);
   return {
     provider: "WHISPER",
     model: r.model,
@@ -37,10 +37,10 @@ async function whisper(audioUrl: string, onProgress: (p: number) => void): Promi
 }
 
 /** Deepgram Nova: cloud ASR with built-in diarization. Audio bytes are posted (local URLs aren't reachable). */
-async function deepgram(audioFile: string): Promise<AsrResult> {
+async function deepgram(audioFile: string, language: string | null): Promise<AsrResult> {
   const key = env().DEEPGRAM_API_KEY;
   if (!key) throw new UnrecoverableError("ASR_PROVIDER=deepgram but DEEPGRAM_API_KEY is not set");
-  const params = new URLSearchParams({ model: "nova-3", punctuate: "true", diarize: "true", filler_words: "true", smart_format: "true", detect_language: "true" });
+  const params = new URLSearchParams({ model: "nova-3", punctuate: "true", diarize: "true", filler_words: "true", smart_format: "true", ...(language ? { language } : { detect_language: "true" }) });
   const res = await fetch(`https://api.deepgram.com/v1/listen?${params}`, {
     method: "POST",
     headers: { Authorization: `Token ${key}`, "Content-Type": "audio/flac" },
@@ -52,7 +52,7 @@ async function deepgram(audioFile: string): Promise<AsrResult> {
   return {
     provider: "DEEPGRAM",
     model: "nova-3",
-    language: json.results?.channels?.[0]?.detected_language ?? "en",
+    language: json.results?.channels?.[0]?.detected_language ?? language ?? "en",
     words: fromDeepgram(json),
   };
 }
@@ -62,10 +62,12 @@ export const transcribe: StepHandler = async ({ data, scratch, progress, log }) 
   const audio = await getDerived(source.id, "AUDIO_EXTRACT");
   if (!audio) throw new Error("Audio extract missing; prepare_audio must run first");
 
+  const project = await prisma.project.findUniqueOrThrow({ where: { id: data.projectId }, select: { editorSettings: true } });
+  const spoken = (project.editorSettings as { spokenLanguage?: string } | null)?.spokenLanguage ?? null;
   const asr =
     env().ASR_PROVIDER === "deepgram"
-      ? await deepgram(await storage().toLocalFile(audio.storageKey, scratch))
-      : await whisper(await storage().signGet(audio.storageKey, { expiresSec: 3600, internal: true }), (p) => progress(p * 0.9));
+      ? await deepgram(await storage().toLocalFile(audio.storageKey, scratch), spoken)
+      : await whisper(await storage().signGet(audio.storageKey, { expiresSec: 3600, internal: true }), spoken, (p) => progress(p * 0.9));
   log(`${asr.provider} ${asr.model}: ${asr.words.length} words, language=${asr.language}`);
 
   const words = enrichWords(asr.words);

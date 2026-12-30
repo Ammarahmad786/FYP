@@ -50,6 +50,7 @@ All of them go in `.env`, which is never committed. `.env.example` explains each
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The administrator account |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Continue with Google |
 | `STRIPE_*` | Selling plans |
+| `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | Publishing to Instagram and TikTok (YouTube uses the Google keys) |
 | `SMTP_URL`, `MAIL_FROM` | Emailing password-reset links (otherwise they appear in the API log) |
 
 ### Model licences

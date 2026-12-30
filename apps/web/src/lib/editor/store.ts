@@ -35,7 +35,7 @@ import {
 } from "@creatorsync/core/timeline";
 import type { AspectRatio, CaptionStyle, ClipLayout, ProjectData, Range } from "@creatorsync/core/types";
 
-export type LeftTab = "media" | "text" | "captions" | "clips" | "translate" | "brand";
+export type LeftTab = "media" | "text" | "captions" | "clips" | "translate" | "enhance" | "brand";
 export type RightTab = "edit" | "transcript" | "style" | "export";
 export type SaveState = "saved" | "unsaved" | "saving" | "error" | "conflict";
 export type AlignAction = "start-playhead" | "end-playhead" | "left" | "right" | "close-gaps";
@@ -70,6 +70,7 @@ export interface EditorState {
   captionWords: Record<string, string[]>;
   selection: Selection | null;
   activeClipId: string | null;
+  pictureKey: string | null;
   snapping: boolean;
   /** Text and overlays follow the video under them when it is cut or moved. */
   linked: boolean;
@@ -106,7 +107,7 @@ export interface EditorState {
   duplicateSelected: () => void;
   align: (action: AlignAction) => void;
   moveSelectedBy: (ms: number) => void;
-  updateSegments: (ids: string[], patch: Partial<Pick<Segment, "volume" | "frameX">>, gesture?: string) => void;
+  updateSegments: (ids: string[], patch: Partial<Pick<Segment, "volume" | "frameX" | "look">>, gesture?: string) => void;
   updateItems: (ids: string[], patch: Partial<Omit<TextItem, "id" | "kind">> & { volume?: number; opacity?: number; w?: number; full?: boolean }, gesture?: string) => void;
   addText: (text: Partial<TextItem>) => void;
   addAsset: (asset: ProjectAsset, at?: number) => void;
@@ -131,6 +132,8 @@ export interface EditorState {
   setRightTab: (t: RightTab) => void;
   setSnapping: (on: boolean) => void;
   setLinked: (on: boolean) => void;
+  /** Plays another copy of the source video (core/treatment). `key` says which one it is. */
+  setPicture: (url: string, key: string) => void;
   setAssets: (change: (assets: ProjectAsset[]) => ProjectAsset[]) => void;
 }
 
@@ -197,6 +200,7 @@ export function createEditorStore(project: ProjectData) {
       captionWords: {},
       selection: null,
       activeClipId: null,
+      pictureKey: null,
       snapping: true,
       linked: true,
 
@@ -441,6 +445,11 @@ export function createEditorStore(project: ProjectData) {
       setRightTab: (rightTab) => set({ rightTab }),
       setSnapping: (snapping) => set({ snapping }),
       setLinked: (linked) => set({ linked }),
+      setPicture: (proxyUrl, key) =>
+        set((s) =>
+          // The page already loaded the right copy; only a later change swaps it.
+          s.pictureKey === null || s.pictureKey === key || !s.project.media ? { pictureKey: key } : { pictureKey: key, isPlaying: false, project: { ...s.project, media: { ...s.project.media, proxyUrl } } },
+        ),
       setAssets: (change) => set((s) => ({ assets: change(s.assets) })),
     };
   });

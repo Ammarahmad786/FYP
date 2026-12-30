@@ -2,14 +2,16 @@
 // 10 ms audio fades at every edit (no clicks), then the speaker-following crop (a time-varying
 // expression) or a multi-speaker panel layout (split screen / grid), scale, and libass caption burn-in.
 
+import path from "node:path";
 import type { PanelCrop, PanelRect } from "@creatorsync/core/layout";
 import { cropSize, type Keyframe } from "@creatorsync/core/reframe";
+import { lookToFfmpeg, type Look } from "@creatorsync/core/look";
 import type { Range } from "@creatorsync/core/types";
 
 export interface FfmpegPlanInput {
   input: string;
   /** Source ranges to keep, in order. `volume` 1 = as recorded. */
-  keep: (Range & { volume?: number })[];
+  keep: (Range & { volume?: number; look?: Look | null })[];
   hasAudio: boolean;
   hasVideo: boolean;
   source: { width: number; height: number };
@@ -88,9 +90,14 @@ export function buildFfmpegPlan(p: FfmpegPlanInput): FfmpegPlan {
     }),
   ];
   const hasSound = p.hasAudio || sounds.length > 0;
+  const filtered = p.keep.some((k) => lookToFfmpeg(k.look));
   p.keep.forEach((k, i) => {
     const d = (k.endMs - k.startMs) / 1000;
-    if (withVideo) parts.push(`[${i}:v]setpts=PTS-STARTPTS,fps=${p.output.fps}[v${i}]`);
+    if (withVideo) {
+      const look = lookToFfmpeg(k.look);
+      // Pieces must reach concat in one pixel format, filtered or not.
+      parts.push(`[${i}:v]setpts=PTS-STARTPTS,fps=${p.output.fps}${look && `,${look}`}${filtered ? ",format=yuv420p" : ""}[v${i}]`);
+    }
     if (p.hasAudio) {
       parts.push(
         `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,volume=${(k.volume ?? 1).toFixed(3)},afade=t=in:d=${FADE_S},afade=t=out:st=${Math.max(0, d - FADE_S).toFixed(3)}:d=${FADE_S}[a${i}]`,
@@ -161,11 +168,25 @@ export function buildFfmpegPlan(p: FfmpegPlanInput): FfmpegPlan {
     const wav = p.outFile.endsWith(".wav");
     out.push(...(wav ? ["-c:a", "pcm_s16le"] : ["-c:a", "libmp3lame", "-b:a", "192k"]));
   } else {
-    out.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", String(p.output.fps));
-    if (hasSound) out.push("-c:a", "aac", "-b:a", "160k");
-    out.push("-movflags", "+faststart");
+    out.push(...videoCodec(path.extname(p.outFile)), "-r", String(p.output.fps));
+    if (hasSound) out.push(...audioCodec(path.extname(p.outFile)));
+    if (/\.(mp4|mov)$/.test(p.outFile)) out.push("-movflags", "+faststart");
   }
   return { args: [...args, "-/filter_complex", "graph.txt", ...out, p.outFile], filterGraph };
+}
+
+/** Codecs each file type plays with everywhere it is commonly opened. */
+function videoCodec(ext: string): string[] {
+  if (ext === ".webm") return ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "32", "-deadline", "realtime", "-cpu-used", "5", "-row-mt", "1"];
+  // AVI players expect MPEG-4 Part 2; H.264 in AVI has no proper frame timing.
+  if (ext === ".avi") return ["-c:v", "mpeg4", "-vtag", "xvid", "-q:v", "3"];
+  return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"];
+}
+
+function audioCodec(ext: string): string[] {
+  if (ext === ".webm") return ["-c:a", "libopus", "-b:a", "128k"];
+  if (ext === ".avi") return ["-c:a", "libmp3lame", "-b:a", "192k"];
+  return ["-c:a", "aac", "-b:a", "160k"];
 }
 
 /**

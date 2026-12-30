@@ -20,6 +20,9 @@ import type { StepHandler } from "../lib/step";
 
 const SPEAK_BATCH = 12;
 const SAMPLE_RATE = 16000;
+// Whisper gets almost every word of these wrong; the AI service transcribes them with another model.
+const WHISPER_CANT_FOLLOW = new Set(["pa", "ps"]);
+
 /** Gaps shorter than this between one speaker's dubbed phrases are lip-synced too. */
 const LIP_BRIDGE_MS = 1200;
 
@@ -81,7 +84,7 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
   // and English is the direction NLLB translates best.
   let words = sourceWords;
   let source = from;
-  if (from.code !== "en" && audioUrl && env().DUB_PIVOT === "whisper") {
+  if (from.code !== "en" && !WHISPER_CANT_FOLLOW.has(from.code) && audioUrl && env().DUB_PIVOT === "whisper") {
     try {
       const english = await callMl<MlWords>("/v1/transcribe", { audio_url: audioUrl, language: from.code, task: "translate", diarize: false, keep_fillers: false }, (p) => progress(p * 0.3));
       const pivot = english.words.map((w) => ({ text: w.text, startMs: w.start_ms, endMs: w.end_ms, speaker: speakerAt(sourceWords, (w.start_ms + w.end_ms) / 2) }));
@@ -128,7 +131,7 @@ export const dubAudio: StepHandler = async ({ data, scratch, progress, log }) =>
   await fetch(`${env().ML_SERVICE_URL}/v1/dub/unload`, { method: "POST" }).catch(() => {});
 
   // Fit each line to its slot, speeding up long ones, and lay them on one track.
-  const placements = fitDubLines(lines.map((l, i) => ({ startMs: l.startMs, endMs: l.endMs, speechMs: speechMs[i] })));
+  const placements = fitDubLines(lines.map((l, i) => ({ startMs: l.startMs, endMs: l.endMs, speechMs: speechMs[i] })), { totalMs: sourceMedia.durationMs });
   const totalMs = Math.max(sourceMedia.durationMs, ...placements.map((p) => p.endMs));
   const track = new Float32Array(Math.ceil((totalMs / 1000) * SAMPLE_RATE));
   for (const [i, placement] of placements.entries()) {

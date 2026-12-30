@@ -304,6 +304,9 @@ The ML service reads these from `.data/models` (mounted read-only at `/weights`)
 | `wav2lip_gan.pth` | Wav2Lip GAN lip sync (research use only) | 436 MB | Dubs keep the original mouth movement |
 | `openvoice_v2/{config.json,checkpoint.pth}` | OpenVoice V2 tone-colour converter (MIT), from `myshell-ai/OpenVoiceV2/converter` | 131 MB | Dubs use stock voices |
 | `nllb-200-1.3B-ct2-int8/` | NLLB-200 1.3B as CTranslate2 int8 (CC-BY-NC) | 1.4 GB | Falls back to NLLB-600M (downloaded on first use) |
+| `rvm/rvm_mobilenetv3_fp32.onnx` | Robust Video Matting, background removal (GPL-3.0), from the `PeterL1n/RobustVideoMatting` releases | 15 MB | Backgrounds can't be changed |
+| `hdemucs/hdemucs_high_trained.pt` | Hybrid Demucs, speech and music separation, from `download.pytorch.org/torchaudio/models` | 335 MB | Sound can't be separated |
+| `omniasr-ctc-1b-v2/` | Omnilingual ASR 1B (Apache-2.0), Punjabi and Pashto speech, from `hf-audio/omniasr-ctc-1b-v2` | 3.9 GB | Whisper is used, which gets over 90% of the words wrong |
 
 Create the NLLB folder with:
 

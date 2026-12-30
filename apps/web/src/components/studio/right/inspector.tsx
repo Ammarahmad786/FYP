@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { BUILT_IN_FONTS, fontCss } from "@creatorsync/core/captions/presets";
+import { LOOK_PRESETS, NEUTRAL_LOOK, isNeutral, lookToCss, sameLook, type Look } from "@creatorsync/core/look";
 import { placeSegments, timelineDuration, trimItem, trimSegment, type AudioItem, type OverlayItem, type Segment, type TextItem, type TimelineItem } from "@creatorsync/core/timeline";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
 import { assetDuration, moveItems, withSegments } from "@/lib/editor/store";
@@ -86,8 +87,49 @@ function Many({ segments, items, count }: { segments: Segment[]; items: Timeline
           }}
         />
       )}
+      {segments.length > 0 && <LookFields segments={segments} />}
       <p className="text-[11px] text-muted-foreground">Drag any of them to move them all together. Align is in the toolbar.</p>
     </section>
+  );
+}
+
+/** Colour filter for one clip, or for every selected clip at once. */
+function LookFields({ segments }: { segments: Segment[] }) {
+  const store = useEditorStore();
+  const ids = segments.map((s) => s.id);
+  const look = segments[0].look ?? NEUTRAL_LOOK;
+  const mixed = segments.some((s) => !sameLook(s.look, look));
+  const set = (next: Look, fold?: string) => store.getState().updateSegments(ids, { look: isNeutral(next) ? null : next }, fold && `fold:look-${fold}:${ids.join()}`);
+  const percent = (key: "brightness" | "contrast" | "saturation", label: string) => <SliderField label={label} value={look[key]} max={2} onChange={(v) => set({ ...look, [key]: v }, key)} />;
+  return (
+    <div className="space-y-3 border-t pt-3">
+      <div className="flex items-center justify-between">
+        <h4 className="text-xs font-medium">Filter</h4>
+        {(mixed || !isNeutral(look)) && (
+          <Button size="xs" variant="ghost" onClick={() => set(NEUTRAL_LOOK)}>
+            <RotateCcw /> Reset
+          </Button>
+        )}
+      </div>
+      <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Filter presets">
+        {LOOK_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            aria-pressed={!mixed && sameLook(p.look, look)}
+            onClick={() => set(p.look)}
+            className="rounded-md border p-1 text-[10px] transition hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10"
+          >
+            <span className="mb-1 block h-6 rounded bg-[linear-gradient(120deg,#e8a33d,#c65b4a,#3f7fb5,#4f9a5b)]" style={{ filter: lookToCss(p.look) }} />
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {percent("brightness", "Brightness")}
+      {percent("contrast", "Contrast")}
+      {percent("saturation", "Colour")}
+      <SliderField label="Warmth" value={look.warmth} onChange={(warmth) => set({ ...look, warmth }, "warmth")} />
+    </div>
   );
 }
 
@@ -112,6 +154,7 @@ function SegmentFields({ segment: s }: { segment: Segment }) {
         <Toggle label="Follow the speaker" hint="Turn off to choose which part of the picture is shown." checked={s.frameX === null} onChange={(on) => updateSegments([s.id], { frameX: on ? null : 0.5 })} />
         {s.frameX !== null && <SliderField label="Framing (left to right)" value={s.frameX} onChange={(frameX) => updateSegments([s.id], { frameX }, `fold:frame:${s.id}`)} />}
       </div>
+      <LookFields segments={[s]} />
     </section>
   );
 }

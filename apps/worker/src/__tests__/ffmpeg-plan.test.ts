@@ -8,6 +8,7 @@ import { CAPTION_PRESETS } from "@creatorsync/core/captions/presets";
 import type { Word } from "@creatorsync/core/types";
 import { ffmpeg, ffprobe } from "../lib/ffmpeg";
 import { panelCrop, panelRects } from "@creatorsync/core/layout";
+import { LOOK_PRESETS } from "@creatorsync/core/look";
 import { buildFfmpegPlan, cropFilter } from "../render/ffmpeg-plan";
 import { prepareFont } from "../render/fonts";
 
@@ -43,6 +44,46 @@ describe.skipIf(!hasFfmpeg)("rendering with ffmpeg", () => {
     await ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(dir, "src.mp4")]);
   });
   afterAll(() => fs.rm(dir, { recursive: true, force: true }));
+
+  it.each([
+    ["mp4", "h264", "aac"],
+    ["mov", "h264", "aac"],
+    ["mkv", "h264", "aac"],
+    ["webm", "vp9", "opus"],
+    ["avi", "mpeg4", "mp3"],
+  ])("writes a playable 2:3 .%s", async (ext, video, audio) => {
+    const out = path.join(dir, `out-${ext}.${ext}`);
+    const plan = buildFfmpegPlan({ input: path.join(dir, "src.mp4"), keep: [{ startMs: 0, endMs: 1000 }, { startMs: 3000, endMs: 4000 }], hasAudio: true, hasVideo: true, source: { width: 640, height: 360 }, output: { width: 240, height: 360, fps: 30 }, keyframes: null, mode: "video", outFile: out });
+    await fs.writeFile(path.join(dir, "graph.txt"), plan.filterGraph);
+    await ffmpeg(plan.args, { cwd: dir });
+    const p = await ffprobe(out);
+    expect([p.video?.codec, p.audio?.codec, p.video?.width, p.video?.height]).toEqual([video, audio, 240, 360]);
+    expect(Math.abs(p.durationMs! - 2000)).toBeLessThan(120);
+    // Every frame decodes.
+    expect(spawnSync("ffmpeg", ["-v", "error", "-i", out, "-f", "null", "-"]).stderr.toString()).toBe("");
+  });
+
+  it("colours only the filtered clip, with the values CSS filters give", async () => {
+    // CSS maths worked by hand for rgb(200,100,50): sRGB, clamped at each step.
+    const css = (rgb: number[], l: { brightness: number; contrast: number; saturation: number; warmth: number }) => {
+      const c = (v: number) => Math.min(255, Math.max(0, v));
+      const [r, g, b] = rgb.map((v) => c((c(v * l.brightness) - 127.5) * l.contrast + 127.5));
+      const grey = 0.213 * r + 0.715 * g + 0.072 * b;
+      const [R, G, B] = [r, g, b].map((v) => c(grey + (v - grey) * l.saturation));
+      const sepia = [0.393 * R + 0.769 * G + 0.189 * B, 0.349 * R + 0.686 * G + 0.168 * B, 0.272 * R + 0.534 * G + 0.131 * B];
+      return [R, G, B].map((v, i) => c(v * (1 - l.warmth) + sepia[i] * l.warmth));
+    };
+    await ffmpeg(["-f", "lavfi", "-i", "color=c=0xC86432:size=64x64:rate=30:duration=2", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path.join(dir, "flat.mp4")]);
+    for (const { id, look } of LOOK_PRESETS) {
+      const out = path.join(dir, `look-${id}.mkv`);
+      const plan = buildFfmpegPlan({ input: path.join(dir, "flat.mp4"), keep: [{ startMs: 0, endMs: 500, look }, { startMs: 1000, endMs: 1500 }], hasAudio: false, hasVideo: true, source: { width: 64, height: 64 }, output: { width: 64, height: 64, fps: 30 }, keyframes: null, mode: "video", outFile: out });
+      await fs.writeFile(path.join(dir, "graph.txt"), plan.filterGraph);
+      await ffmpeg(plan.args, { cwd: dir });
+      const at = (t: string) => [...execFileSync("ffmpeg", ["-v", "error", "-ss", t, "-i", out, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])];
+      css([200, 100, 50], look).forEach((v, i) => expect(Math.abs(at("0.2")[i] - v), `${id} channel ${i}`).toBeLessThan(6));
+      [200, 100, 50].forEach((v, i) => expect(Math.abs(at("0.7")[i] - v), `${id} unfiltered ${i}`).toBeLessThan(6));
+    }
+  });
 
   it("draws overlays and titles at their time and place, and mixes sounds", async () => {
     await ffmpeg(["-f", "lavfi", "-i", "color=c=red:size=100x100", "-frames:v", "1", path.join(dir, "red.png")]);

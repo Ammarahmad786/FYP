@@ -100,6 +100,8 @@ export async function assertRequiredSteps(finalizeId: string) {
 async function onFinalFailure(data: StepData, message: string) {
   if (data.step === "render_export" && data.exportId) {
     await prisma.export.update({ where: { id: data.exportId }, data: { status: "FAILED", error: message.slice(0, 2000) } });
+  } else if (data.step === "publish_post" && data.postId) {
+    await prisma.scheduledPost.updateMany({ where: { id: data.postId, status: { not: "PUBLISHED" } }, data: { status: "FAILED", error: message.slice(0, 2000) } });
   } else if (data.clipsOnly) {
     // The project was fine before the search and still is.
     await prisma.project.update({ where: { id: data.projectId }, data: { status: "READY" } });

@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
-      - run: uv run python -c "import app.main, app.faces, app.asr; print('imports ok')"
+      - run: uv run python -c "import app.main, app.faces, app.asr, app.matte, app.separate; print('imports ok')"
 
   # Only once there is a server to run them (the DEPLOY_HOST variable).
   images:

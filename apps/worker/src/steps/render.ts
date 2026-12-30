@@ -12,6 +12,7 @@ import { computeCropPath, cropSize, type Keyframe } from "@creatorsync/core/refr
 import { clipSegments, outputDurationOf, outputSize, outputWords, remapKeyframes, type Resolution } from "@creatorsync/core/render";
 import { buildCues, toJSON, toSRT, toTXT, toVTT } from "@creatorsync/core/subtitles";
 import { applyWordEdits, isTrackOff, segmentsWithin, sliceItems, timelineParts, VIDEO_TRACK, type TextItem, type TimelineItem } from "@creatorsync/core/timeline";
+import { isNeutral, type Look } from "@creatorsync/core/look";
 import type { Range } from "@creatorsync/core/types";
 import { prisma, type ExportFormat } from "@creatorsync/db";
 import { ffmpeg, ffprobe } from "../lib/ffmpeg";
@@ -30,6 +31,14 @@ const TEXT_FORMATS: Partial<Record<ExportFormat, { ext: string; mime: string }>>
   JSON: { ext: "json", mime: "application/json" },
 };
 
+const VIDEO_CONTAINERS: Partial<Record<ExportFormat, { ext: string; mime: string }>> = {
+  MP4: { ext: "mp4", mime: "video/mp4" },
+  MOV: { ext: "mov", mime: "video/quicktime" },
+  MKV: { ext: "mkv", mime: "video/x-matroska" },
+  WEBM: { ext: "webm", mime: "video/webm" },
+  AVI: { ext: "avi", mime: "video/x-msvideo" },
+};
+
 export const renderExport: StepHandler = async ({ data, scratch, progress, log }) => {
   if (!data.exportId) throw new UnrecoverableError("render_export needs an exportId");
   const exp = await prisma.export.update({ where: { id: data.exportId }, data: { status: "ACTIVE" }, include: { clip: true } });
@@ -46,7 +55,7 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
   const offTracks = settings.offTracks ?? [];
   // From the editor: the timeline's own pieces, in its order. From the Clipper: the video minus cuts.
   const segments = settings.segments?.map((s) => ({ ...s, startMs: Math.min(s.startMs, durationMs), endMs: Math.min(s.endMs, durationMs) }));
-  const keep: (Range & { volume?: number; frameX?: number | null })[] = segments
+  const keep: (Range & { volume?: number; frameX?: number | null; look?: Look | null })[] = segments
     ? (exp.clip ? segmentsWithin(segments, exp.clip) : segments.filter((s) => s.endMs - s.startMs >= 40)).map((s) => (offTracks.includes(VIDEO_TRACK) ? { ...s, volume: 0 } : s))
     : clipSegments(settings.cuts ?? [], durationMs, exp.clip ?? undefined, exp.clip ? settings.intro : null);
   const items = segments ? sliceItems((settings.items ?? []).filter((i) => !isTrackOff(offTracks, i)), timelineParts(segments, exp.clip)) : [];
@@ -69,7 +78,9 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
     return finish(exp.id, exp.clipId, await saveDerived(source, "SUBTITLE", `${baseName}.${text.ext}`, { data: content }, text.mime));
   }
 
-  const input = await storage().toLocalFile(source.storageKey, scratch);
+  // A project with another background or sound plays its treated copy (same length and frame size).
+  const picture = settings.treatedMediaId ? await getSource(settings.treatedMediaId) : source;
+  const input = await storage().toLocalFile(picture.storageKey, scratch);
   const hasAudio = !!source.audioCodec;
   const hasVideo = !!source.width && !!source.height;
   const { overlays, sounds } = await loadAssets(items, source.projectId!, scratch);
@@ -112,12 +123,14 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
     }
   }
 
-  const out = path.join(scratch, "out.mp4");
-  // Titles, overlays, extra sound and per-clip volume only exist in the FFmpeg engine.
-  const plain = !items.length && keep.every((k) => (k.volume ?? 1) === 1);
+  const container = VIDEO_CONTAINERS[exp.format];
+  if (!container) throw new UnrecoverableError(`Cannot export ${exp.format}`);
+  const out = path.join(scratch, `out.${container.ext}`);
+  // Titles, overlays, extra sound, per-clip volume, colour filters and other file types only exist in the FFmpeg engine.
+  const plain = exp.format === "MP4" && !items.length && keep.every((k) => (k.volume ?? 1) === 1 && isNeutral(k.look));
   if (env().RENDER_ENGINE === "remotion" && plain) {
     log("engine: remotion");
-    const videoUrl = await storage().signGet(source.storageKey, { expiresSec: 6 * 3600, internal: true });
+    const videoUrl = await storage().signGet(picture.storageKey, { expiresSec: 6 * 3600, internal: true });
     await renderWithRemotion(
       { videoUrl, source: src, keep, words: words2, style: exp.burnCaptions ? style : null, rtl: isRtl(transcript.language), keyframes, panels, watermark: settings.watermark ?? null, ...size, fps },
       out,
@@ -157,7 +170,7 @@ export const renderExport: StepHandler = async ({ data, scratch, progress, log }
     await ffmpeg(plan.args, { cwd: scratch, durationMs: outMs, onProgress: (p) => progress(p * 0.97) });
   }
 
-  const media = await saveDerived(source, "RENDER", `${baseName}.mp4`, { file: out }, "video/mp4", { durationMs: outMs, width: size.width, height: size.height, fps });
+  const media = await saveDerived(source, "RENDER", `${baseName}.${container.ext}`, { file: out }, container.mime, { durationMs: outMs, width: size.width, height: size.height, fps });
   progress(1);
   return finish(exp.id, exp.clipId, media);
 };

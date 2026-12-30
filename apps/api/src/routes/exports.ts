@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { clipUpdateSchema, exportRequestSchema, type ExportSettings } from "@creatorsync/backend/exports";
+import { clipUpdateSchema, exportRequestSchema, isVideoFormat, type ExportSettings } from "@creatorsync/backend/exports";
 import { getUsage } from "@creatorsync/backend/credits";
 import { enqueueRender } from "@creatorsync/backend/queues";
+import { treatedMedia } from "@creatorsync/backend/treatment";
 import { WATERMARK_TEXT } from "@creatorsync/core/plans";
 import { storage } from "@creatorsync/backend/storage";
 import { prisma } from "@creatorsync/db";
@@ -9,7 +10,7 @@ import { authenticate, requireRole } from "../auth";
 import { ownedProject } from "./projects";
 import { httpError } from "./uploads";
 
-const EXT: Record<string, string> = { MP4: "mp4", MP3: "mp3", WAV: "wav", SRT: "srt", VTT: "vtt", ASS: "ass", TXT: "txt", JSON: "json" };
+const EXT: Record<string, string> = { MP4: "mp4", MOV: "mov", MKV: "mkv", WEBM: "webm", AVI: "avi", MP3: "mp3", WAV: "wav", SRT: "srt", VTT: "vtt", ASS: "ass", TXT: "txt", JSON: "json" };
 
 export async function exportRoutes(app: FastifyInstance) {
   app.addHook("preHandler", authenticate);
@@ -27,11 +28,11 @@ export async function exportRoutes(app: FastifyInstance) {
 
     // Plan limits: resolution cap and the free-plan watermark are enforced here, not in the UI.
     const usage = await getUsage(prisma, req.principal.workspaceId);
-    if (body.format === "MP4" && body.resolution > usage.maxExportHeight) {
+    if (isVideoFormat(body.format) && body.resolution > usage.maxExportHeight) {
       throw httpError(402, `${body.resolution}p exports need a higher plan (yours allows up to ${usage.maxExportHeight}p)`);
     }
     const watermark = usage.watermarkRequired ? WATERMARK_TEXT : (body.watermark ?? null);
-    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, intro: body.clipId ? body.intro : null, watermark, segments: body.segments, items: body.items, wordEdits: body.wordEdits, offTracks: body.offTracks };
+    const settings: ExportSettings = { aspectRatio: body.aspectRatio, layout: body.layout, style: body.style, cuts: body.cuts, intro: body.clipId ? body.intro : null, watermark, segments: body.segments, items: body.items, wordEdits: body.wordEdits, offTracks: body.offTracks, treatedMediaId: (await treatedMedia(project.editorSettings))?.source.id ?? null };
     const exp = await prisma.export.create({
       data: {
         projectId: project.id,

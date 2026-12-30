@@ -4,6 +4,8 @@ import type { Usage } from "@creatorsync/backend/credits";
 import type { ClipUpdate, ExportRequest } from "@creatorsync/backend/exports";
 import type { Plan, PlanTier } from "@creatorsync/core/plans";
 import type { ProjectData, ProjectSummary } from "@creatorsync/core/types";
+import type { ClipLength } from "@creatorsync/core/clips";
+import type { Treatment, TreatmentState } from "@creatorsync/core/treatment";
 import type { EditorDoc, ProjectAsset } from "@creatorsync/core/timeline";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -81,6 +83,30 @@ export const createExport = (body: Omit<ExportRequest, "resolution" | "fps" | "b
 /** Trims, renames, reshapes, removes or restores a clip. */
 export const updateClip = (id: string, changes: ClipUpdate) => request<{ ok: true }>(`/v1/clips/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(changes) });
 
+export type SocialPlatform = "YOUTUBE" | "INSTAGRAM" | "TIKTOK";
+export interface SocialState {
+  platforms: { platform: SocialPlatform; name: string; configured: boolean }[];
+  accounts: { id: string; platform: SocialPlatform; displayName: string }[];
+}
+export interface PublishedPost {
+  id: string;
+  accountId: string;
+  platform: SocialPlatform;
+  account: string;
+  status: "DRAFT" | "SCHEDULED" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "CANCELED";
+  url: string | null;
+  error: string | null;
+}
+export const getSocial = () => request<SocialState>("/v1/social");
+export const connectSocial = (platform: SocialPlatform) => request<{ url: string }>(`/v1/social/connect/${platform.toLowerCase()}`, { method: "POST" });
+export const disconnectSocial = (id: string) => request<unknown>(`/v1/social/accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const publishExport = (body: { exportId: string; accountIds: string[]; title: string; caption: string; visibility: "public" | "private" }) => request<{ posts: string[] }>("/v1/publish", { method: "POST", body: JSON.stringify(body) });
+export const getPosts = (exportId: string) => request<{ posts: PublishedPost[] }>(`/v1/exports/${encodeURIComponent(exportId)}/posts`);
+
+/** Another background or sound for the whole video (core/treatment). */
+export const getTreatment = (id: string) => request<TreatmentState>(`/v1/projects/${encodeURIComponent(id)}/treatment`);
+export const applyTreatment = (id: string, treatment: Treatment) => request<{ jobId: string | null }>(`/v1/projects/${encodeURIComponent(id)}/treatment`, { method: "POST", body: JSON.stringify(treatment) });
+
 export const getExport = (id: string) => request<ExportStatus>(`/v1/exports/${id}`);
 
 /** Project events (job progress) over server-sent events. */
@@ -103,7 +129,7 @@ export const dubProject = (id: string, language: string) =>
 export const reprocessProject = (id: string) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/process`, { method: "POST" });
 
 /** Looks for clips again in a finished project. Edited and removed clips are left alone. */
-export const findClips = (id: string) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/clips`, { method: "POST" });
+export const findClips = (id: string, length: ClipLength) => request<{ jobId: string }>(`/v1/projects/${encodeURIComponent(id)}/clips`, { method: "POST", body: JSON.stringify({ length }) });
 
 export interface Me {
   user: {
@@ -177,11 +203,11 @@ interface UploadStart {
 }
 
 /** Uploads a source video and starts processing it. Returns the new project's id. */
-export async function uploadFile(file: File, onProgress: (fraction: number) => void, { signal, template, name }: { signal?: AbortSignal; template?: string; name?: string } = {}): Promise<string> {
+export async function uploadFile(file: File, onProgress: (fraction: number) => void, { signal, template, language, name }: { signal?: AbortSignal; template?: string; language?: string; name?: string } = {}): Promise<string> {
   const { durationMs } = await mediaInfo(file);
   const init = await request<UploadStart>("/v1/uploads", {
     method: "POST",
-    body: JSON.stringify({ fileName: file.name, size: file.size, mimeType: file.type || "video/mp4", durationMs, template, projectName: name }),
+    body: JSON.stringify({ fileName: file.name, size: file.size, mimeType: file.type || "video/mp4", durationMs, template, language, projectName: name }),
     signal,
   });
   await sendParts(init, file, onProgress, signal);

@@ -223,18 +223,38 @@ export interface FitOptions {
   gapMs: number;
   /** How far a line may run into the next one's time when that one has time to spare. */
   borrowMs: number;
+  /** Length of the video: no line may run past it, because the end would be cut off. */
+  totalMs: number;
 }
 
-const DEFAULT_FIT: FitOptions = { maxTempo: 1.35, minTempo: 0.88, gapMs: 80, borrowMs: 600 };
+const DEFAULT_FIT: FitOptions = { maxTempo: 1.35, minTempo: 0.88, gapMs: 80, borrowMs: 600, totalMs: Infinity };
+/** Fastest speech allowed when that is the only way to finish before the video does. */
+const RUSHED_TEMPO = 1.8;
 
 /**
  * Places each synthesised line (sorted by time) on the timeline. A line starts at its original
  * start (or right after the previous dubbed line if that ran over) and is sped up only as much as
  * needed to end before the next line has to begin, up to maxTempo. One shorter than its original is slowed
- * towards the original length, down to minTempo.
+ * towards the original length, down to minTempo. If the last line would still be talking when the
+ * video ends, the lines move earlier, into the pauses, and only then get faster.
  */
 export function fitDubLines(lines: DubLine[], options: Partial<FitOptions> = {}): DubPlacement[] {
   const opts = { ...DEFAULT_FIT, ...options };
+  for (;;) {
+    const out = placeLines(lines, opts);
+    let limit = opts.totalMs;
+    for (let i = out.length - 1; i >= 0 && out[i].endMs > limit; i--) {
+      out[i] = { ...out[i], startMs: out[i].startMs - (out[i].endMs - limit), endMs: limit };
+      limit = out[i].startMs - opts.gapMs;
+    }
+    if (!out.length || out[0].startMs >= 0) return out;
+    if (opts.maxTempo >= RUSHED_TEMPO) return placeLines(lines, opts);
+    opts.maxTempo = Math.min(RUSHED_TEMPO, opts.maxTempo + 0.05);
+    opts.minTempo = 1;
+  }
+}
+
+function placeLines(lines: DubLine[], opts: FitOptions): DubPlacement[] {
   const out: DubPlacement[] = [];
   let cursor = 0;
   lines.forEach((line, i) => {
@@ -244,7 +264,7 @@ export function fitDubLines(lines: DubLine[], options: Partial<FitOptions> = {})
     // may push the next line back by whatever that line doesn't need for itself.
     const nextLimit = next ? (lines[i + 2] ? lines[i + 2].startMs - opts.gapMs : next.endMs) : 0;
     const spare = next ? Math.min(opts.borrowMs, Math.max(0, nextLimit - next.startMs - next.speechMs)) : 0;
-    const room = Math.max(1, (next?.startMs ?? Infinity) + spare - opts.gapMs - startMs);
+    const room = Math.max(1, next ? next.startMs + spare - opts.gapMs - startMs : opts.totalMs - startMs);
     const slot = Math.min(room, line.endMs - startMs);
     const tempo = line.speechMs > room ? Math.min(opts.maxTempo, line.speechMs / room) : line.speechMs < slot ? Math.max(opts.minTempo, line.speechMs / slot) : 1;
     const endMs = startMs + Math.round(line.speechMs / tempo);

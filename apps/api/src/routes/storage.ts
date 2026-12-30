@@ -12,6 +12,7 @@ const MIME: Record<string, string> = {
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
   ".webm": "video/webm",
+  ".avi": "video/x-msvideo",
   ".mkv": "video/x-matroska",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",

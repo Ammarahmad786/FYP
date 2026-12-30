@@ -2,6 +2,8 @@
 // (BullMQ jobId = ProcessingJob.id, so enqueueing is idempotent and events map straight to rows).
 
 import { FlowProducer, Queue, type FlowJob, type JobsOptions } from "bullmq";
+import type { ClipLength } from "@creatorsync/core/clips";
+import type { Treatment } from "@creatorsync/core/treatment";
 import type { JobType, PrismaClient } from "@creatorsync/db";
 import { env } from "./config";
 
@@ -17,7 +19,9 @@ export type StepName =
   | "finalize_ingest"
   | "render_export"
   | "dub_audio"
-  | "lip_sync";
+  | "lip_sync"
+  | "treat_source"
+  | "publish_post";
 
 export const STEPS: Record<StepName, { queue: QueueName; type: JobType; label: string }> = {
   prepare_audio: { queue: "media", type: "EXTRACT_AUDIO", label: "Extracting audio" },
@@ -29,6 +33,8 @@ export const STEPS: Record<StepName, { queue: QueueName; type: JobType; label: s
   render_export: { queue: "render", type: "RENDER", label: "Rendering" },
   dub_audio: { queue: "asr", type: "TRANSLATE", label: "Translating and voicing" },
   lip_sync: { queue: "vision", type: "DUB", label: "Lip syncing" },
+  treat_source: { queue: "vision", type: "TREAT", label: "Changing background and sound" },
+  publish_post: { queue: "media", type: "PUBLISH", label: "Publishing" },
 };
 
 export interface StepData {
@@ -38,8 +44,12 @@ export interface StepData {
   /** Source MediaFile. */
   mediaFileId: string;
   exportId?: string;
+  treatment?: Treatment;
+  postId?: string;
+  visibility?: "public" | "private";
   /** Only looking for clips again: a failure must not mark a finished project as failed. */
   clipsOnly?: boolean;
+  clipLength?: ClipLength;
 }
 
 export function redisConnection() {
@@ -141,7 +151,7 @@ export async function enqueueIngest(
 /** Looks for clips again in a finished project: finalize_ingest ← analyze_virality. */
 export async function enqueueFindClips(
   db: PrismaClient,
-  args: { workspaceId: string; projectId: string; mediaFileId: string; requestedById?: string },
+  args: { workspaceId: string; projectId: string; mediaFileId: string; requestedById?: string; clipLength?: ClipLength },
 ): Promise<string> {
   const base = { workspaceId: args.workspaceId, projectId: args.projectId, mediaFileId: args.mediaFileId };
   const { finalize, analyze } = await db.$transaction(async (tx) => {
@@ -155,7 +165,7 @@ export async function enqueueFindClips(
   const node = (step: StepName, id: string, children?: FlowJob[]): FlowJob => ({
     name: step,
     queueName: STEPS[step].queue,
-    data: { step, ...base, clipsOnly: true } satisfies StepData,
+    data: { step, ...base, clipsOnly: true, clipLength: args.clipLength } satisfies StepData,
     opts: { ...DEFAULT_JOB_OPTIONS, jobId: id, failParentOnFailure: true },
     children,
   });
@@ -203,6 +213,31 @@ export async function enqueueDub(
   await getFlowProducer().add(child!);
   for (const r of rows) await db.processingJob.update({ where: { id: r.id }, data: { bullJobId: r.id } });
   return rows[0].id;
+}
+
+export async function enqueueTreatment(
+  db: PrismaClient,
+  args: { workspaceId: string; projectId: string; mediaFileId: string; treatment: Treatment; requestedById?: string },
+): Promise<string> {
+  const { treatment, requestedById, ...base } = args;
+  const job = await db.processingJob.create({
+    data: { ...base, requestedById, type: "TREAT", queueName: "vision", input: { step: "treat_source", treatment: JSON.parse(JSON.stringify(treatment)) } },
+  });
+  await getQueue("vision").add("treat_source", { step: "treat_source", ...base, treatment } satisfies StepData, { jobId: job.id, attempts: 2 });
+  await db.processingJob.update({ where: { id: job.id }, data: { bullJobId: job.id } });
+  return job.id;
+}
+
+/** One attempt only: posting again after a half-finished try could publish a video twice. */
+export async function enqueuePublish(
+  db: PrismaClient,
+  args: { workspaceId: string; projectId: string; mediaFileId: string; exportId: string; postId: string; visibility: "public" | "private"; requestedById?: string },
+): Promise<string> {
+  const { requestedById, postId, visibility, ...base } = args;
+  const job = await db.processingJob.create({ data: { ...base, requestedById, type: "PUBLISH", queueName: "media", input: { step: "publish_post", postId, visibility } } });
+  await getQueue("media").add("publish_post", { step: "publish_post", ...base, postId, visibility } satisfies StepData, { jobId: job.id, attempts: 1 });
+  await db.processingJob.update({ where: { id: job.id }, data: { bullJobId: job.id } });
+  return job.id;
 }
 
 export async function enqueueRender(

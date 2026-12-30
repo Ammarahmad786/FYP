@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Clapperboard, Download, FileJson, FileText, Loader2, Subtitles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { PublishDialog } from "@/components/publish-dialog";
 import { useMe } from "@/hooks/use-me";
 import { createExport, getExport, type ExportStatus } from "@/lib/api";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
@@ -24,9 +25,13 @@ import { ASPECT_RATIOS } from "@creatorsync/core/types";
 
 const FULL = "full";
 
+type Format = "MP4" | "MOV" | "MKV" | "WEBM" | "AVI" | "MP3" | "WAV";
+
 interface RenderJob {
   id: string;
   label: string;
+  /** Set for files that can be published. */
+  post: { title: string; caption: string } | null;
 }
 
 export function ExportPanel() {
@@ -46,7 +51,8 @@ export function ExportPanel() {
   const [wantedHeight, setHeight] = useState("1080");
   const height = String(Math.min(Number(wantedHeight), maxHeight));
   const [fps, setFps] = useState("30");
-  const [format, setFormat] = useState("MP4");
+  const [format, setFormat] = useState<Format>("MP4");
+  const isVideo = format !== "MP3" && format !== "WAV";
   const [starting, setStarting] = useState(false);
   const [jobs, setJobs] = useState<RenderJob[]>([]);
 
@@ -74,7 +80,7 @@ export function ExportPanel() {
       const { exportId } = await createExport({
         projectId: project.id,
         clipId: clip?.id ?? null,
-        format: format as "MP4" | "MP3" | "WAV",
+        format: format,
         resolution: Number(height) as 720 | 1080 | 2160,
         fps: Number(fps) as 30 | 60,
         aspectRatio: doc.aspectRatio,
@@ -87,7 +93,7 @@ export function ExportPanel() {
         offTracks: doc.offTracks,
         watermark: doc.watermark && project.brandKit.watermarkText ? project.brandKit.watermarkText : null,
       });
-      setJobs((j) => [{ id: exportId, label: `${clip ? clip.title : "Full video"} · ${format === "MP4" ? `${height}p${fps} ` : ""}${format}` }, ...j]);
+      setJobs((j) => [{ id: exportId, label: `${clip ? clip.title : "Full video"} · ${isVideo ? `${height}p${fps} ` : ""}${format}`, post: format === "MP4" ? { title: clip ? clip.title : project.name, caption: clip ? [clip.hook, clip.hashtags.join(" ")].filter(Boolean).join("\n\n") : "" } : null }, ...j]);
     } catch (e) {
       toast.error("Could not start the export", { description: (e as Error).message });
     } finally {
@@ -158,12 +164,16 @@ export function ExportPanel() {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">Format</Label>
-              <Select value={format} onValueChange={setFormat}>
+              <Select value={format} onValueChange={(v) => setFormat(v as Format)}>
                 <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="MP4">MP4 (H.264)</SelectItem>
+                  <SelectItem value="MP4">MP4 (best for sharing)</SelectItem>
+                  <SelectItem value="MOV">MOV (Apple, editing)</SelectItem>
+                  <SelectItem value="MKV">MKV</SelectItem>
+                  <SelectItem value="WEBM">WebM (websites)</SelectItem>
+                  <SelectItem value="AVI">AVI (older software)</SelectItem>
                   <SelectItem value="MP3">MP3 (audio)</SelectItem>
                   <SelectItem value="WAV">WAV (audio)</SelectItem>
                 </SelectContent>
@@ -200,7 +210,7 @@ export function ExportPanel() {
             <Switch checked={captions} onCheckedChange={setCaptions} />
           </label>
           <Button className="w-full" disabled={starting || !duration} onClick={render}>
-            {starting ? <Loader2 className="animate-spin" /> : <Clapperboard />} Export {format === "MP4" ? "video" : "audio"}
+            {starting ? <Loader2 className="animate-spin" /> : <Clapperboard />} Export {isVideo ? "video" : "audio"}
           </Button>
           {!duration && <p className="text-[11px] text-muted-foreground">{clip ? "This clip has been cut from the timeline." : "The timeline is empty."}</p>}
           {usage?.watermarkRequired && (
@@ -241,6 +251,7 @@ function JobRow({ job }: { job: RenderJob }) {
       error={status?.error ?? null}
       downloadUrl={status?.downloadUrl ?? null}
       sizeBytes={status?.sizeBytes ?? null}
+      publish={status?.status === "COMPLETED" && job.post ? <PublishDialog exportId={exportId} {...job.post} className="mt-1.5 w-full" /> : null}
     />
   );
 }
@@ -252,9 +263,10 @@ interface JobRowViewProps {
   error: string | null;
   downloadUrl: string | null;
   sizeBytes: number | null;
+  publish: ReactNode;
 }
 
-function JobRowView({ label, progress, state, error, downloadUrl, sizeBytes }: JobRowViewProps) {
+function JobRowView({ label, progress, state, error, downloadUrl, sizeBytes, publish }: JobRowViewProps) {
   return (
     <div className="rounded-lg border p-2.5 text-xs">
       <div className="flex items-center gap-2">
@@ -277,6 +289,7 @@ function JobRowView({ label, progress, state, error, downloadUrl, sizeBytes }: J
           </a>
         </Button>
       )}
+      {publish}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { panelCount, panelRects, panelSpeakers, type FacePosition } from "@creat
 import { WATERMARK_TEXT } from "@creatorsync/core/plans";
 import { outputWords } from "@creatorsync/core/render";
 import { applyWordEdits, locate, placeSegments, timelineDuration, VIDEO_TRACK, type AudioItem, type OverlayItem, type TextItem } from "@creatorsync/core/timeline";
+import { lookToCss } from "@creatorsync/core/look";
 import { ASPECT_RATIOS, type Speaker, type Word } from "@creatorsync/core/types";
 import { useEditor, useEditorStore } from "@/lib/editor/context";
 import { itemsAt, newId } from "@/lib/editor/store";
@@ -103,12 +104,13 @@ export function CanvasPlayer() {
                     face={faces[label]!}
                     sourceUrl={sourceUrl}
                     muted={k > 0}
+                    filter={lookToCss(here?.segment.look)}
                   />
                   <div className={cn("pointer-events-none absolute inset-0 ring-1 ring-white/20 ring-inset", label === activeSpeaker && "ring-2 ring-primary/70")} />
                 </div>
               ))
             ) : (
-              <SceneView ref={primaryRef} width={frameW} height={frameH} centerX={here?.segment.frameX ?? focus?.faceX ?? 0.5} sourceUrl={sourceUrl} smooth={here?.segment.frameX == null} />
+              <SceneView ref={primaryRef} width={frameW} height={frameH} centerX={here?.segment.frameX ?? focus?.faceX ?? 0.5} sourceUrl={sourceUrl} smooth={here?.segment.frameX == null} filter={lookToCss(here?.segment.look)} />
             )}
           </div>
 
@@ -267,8 +269,22 @@ function speakerAt(words: Word[], sourceMs: number): string | null {
  */
 function usePlaybackEngine(primaryRef: RefObject<HTMLVideoElement | null>, mirrorsRef: RefObject<(HTMLVideoElement | null)[]>) {
   const store = useEditorStore();
+  const sourceUrl = useEditor((s) => s.project.media?.proxyUrl);
   const isPlaying = useEditor((s) => s.isPlaying);
   const layout = useEditor((s) => s.doc.layout);
+
+  // Another copy of the video (a new background or sound) starts at 0: bring it to the playhead.
+  useEffect(() => {
+    const video = primaryRef.current;
+    if (!video) return;
+    const show = () => {
+      const s = store.getState();
+      const hit = locate(s.doc.segments, s.currentTimeMs);
+      if (hit) video.currentTime = hit.sourceMs / 1000;
+    };
+    video.addEventListener("loadedmetadata", show);
+    return () => video.removeEventListener("loadedmetadata", show);
+  }, [sourceUrl, store, primaryRef]);
 
   useEffect(() => {
     const videos = () => [primaryRef.current, ...mirrorsRef.current].filter((v): v is HTMLVideoElement => !!v && v.isConnected);

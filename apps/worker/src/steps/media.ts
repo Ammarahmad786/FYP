@@ -4,7 +4,7 @@ import { chargeForMedia, InsufficientCreditsError } from "@creatorsync/backend/c
 import { storage } from "@creatorsync/backend/storage";
 import { billableSeconds } from "@creatorsync/core/plans";
 import { prisma } from "@creatorsync/db";
-import { ffmpeg, ffprobe, waveformPeaks } from "../lib/ffmpeg";
+import { ffmpeg, ffprobe, waveformPeaks, type ProbeResult } from "../lib/ffmpeg";
 import { getSource, probeFields, saveDerived } from "../lib/media";
 import type { StepHandler } from "../lib/step";
 
@@ -71,10 +71,24 @@ export const transcodeProxy: StepHandler = async ({ data, scratch, progress }) =
   const { source, file, probe } = await probeSource(data.mediaFileId, scratch);
   if (!probe.video) return { skipped: "audio-only source" };
 
-  const fps = Math.min(60, Math.round(probe.video.fps) || 30);
   const proxy = path.join(scratch, "proxy.mp4");
+  await makeProxy(file, probe, proxy, (p) => progress(p * 0.95));
+  const proxyProbe = await ffprobe(proxy);
+  await saveDerived(source, "PROXY", "proxy.mp4", { file: proxy }, "video/mp4", probeFields(proxyProbe));
+
+  const thumb = path.join(scratch, "thumb.jpg");
+  await ffmpeg(["-ss", String(Math.min(probe.durationMs * 0.1, 10_000) / 1000), "-i", file, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", thumb]);
+  await saveDerived(source, "THUMBNAIL", "thumb.jpg", { file: thumb }, "image/jpeg");
+  progress(1);
+  return { width: proxyProbe.video?.width, height: proxyProbe.video?.height };
+};
+
+/** The small copy browsers play: at most 720 px on the short side, a keyframe every second. */
+export async function makeProxy(file: string, probe: ProbeResult, proxy: string, onProgress: (p: number) => void) {
+  const video = probe.video!;
+  const fps = Math.min(60, Math.round(video.fps) || 30);
   // Scale the short edge to at most 720 px, keeping orientation.
-  const scale = probe.video.width >= probe.video.height ? "scale=-2:'min(720,ih)'" : "scale='min(720,iw)':-2";
+  const scale = video.width >= video.height ? "scale=-2:'min(720,ih)'" : "scale='min(720,iw)':-2";
   await ffmpeg(
     [
       "-i", file,
@@ -85,14 +99,6 @@ export const transcodeProxy: StepHandler = async ({ data, scratch, progress }) =
       "-movflags", "+faststart",
       proxy,
     ],
-    { durationMs: probe.durationMs, onProgress: (p) => progress(p * 0.95) },
+    { durationMs: probe.durationMs, onProgress },
   );
-  const proxyProbe = await ffprobe(proxy);
-  await saveDerived(source, "PROXY", "proxy.mp4", { file: proxy }, "video/mp4", probeFields(proxyProbe));
-
-  const thumb = path.join(scratch, "thumb.jpg");
-  await ffmpeg(["-ss", String(Math.min(probe.durationMs * 0.1, 10_000) / 1000), "-i", file, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", thumb]);
-  await saveDerived(source, "THUMBNAIL", "thumb.jpg", { file: thumb }, "image/jpeg");
-  progress(1);
-  return { width: proxyProbe.video?.width, height: proxyProbe.video?.height };
-};
+}

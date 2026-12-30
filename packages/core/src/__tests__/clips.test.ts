@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractClips, generateCandidates, hookOptions, overlapRatio, snapToWords, selectClips, totalScore } from "../clips";
+import { clipWindow, extractClips, generateCandidates, hookOptions, overlapRatio, snapToWords, selectClips, totalScore } from "../clips";
 import { enrichWords } from "../transcript";
 import type { Word } from "../types";
 
@@ -89,5 +89,21 @@ describe("clip openings and trims", () => {
     // A tiny nudge still moves one word, and only the edge that was moved.
     expect(snapToWords(ws, { startMs: 100, endMs: 1600 }, before)).toEqual({ startMs: 330, endMs: 1600 });
     expect(snapToWords(ws, { startMs: 0, endMs: 1500 }, before)).toEqual({ startMs: 0, endMs: 1270 });
+  });
+});
+
+describe("clipWindow", () => {
+  it("aims at a minute when asked and the video is long enough", () => {
+    expect(clipWindow(600_000, "minute").targetMs).toBe(60_000);
+    expect(clipWindow(40_000, "minute")).toEqual(clipWindow(40_000));
+    expect(clipWindow(600_000)).toEqual({ minMs: 15_000, maxMs: 60_000, targetMs: 35_000 });
+  });
+
+  it("finds clips of about a minute in a long talk", () => {
+    // 100 sentences of 6 s each.
+    const talk = Array.from({ length: 1000 }, (_, i) => ({ id: `w${i}`, index: i, text: i % 10 === 9 ? "end." : `word${i % 7}`, startMs: i * 600, endMs: i * 600 + 500, speaker: "S", confidence: 1, isFiller: false, keywordScore: null, emoji: null }));
+    const clips = extractClips(talk, clipWindow(600_000, "minute"));
+    expect(clips.length).toBeGreaterThan(2);
+    for (const c of clips) expect(Math.abs(c.endMs - c.startMs - 60_000)).toBeLessThan(10_000);
   });
 });

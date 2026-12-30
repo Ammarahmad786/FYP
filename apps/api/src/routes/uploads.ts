@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { releaseForMedia, reserveForMedia } from "@creatorsync/backend/credits";
 import { enqueueIngest } from "@creatorsync/backend/queues";
+import { LANGUAGES } from "@creatorsync/core/languages";
 import { billableSeconds } from "@creatorsync/core/plans";
 import { sourceKey, storage } from "@creatorsync/backend/storage";
 import type { ProjectAsset } from "@creatorsync/core/timeline";
@@ -29,6 +30,8 @@ const initBody = z.object({
   durationMs: z.number().int().positive().max(4 * 3600_000).optional(),
   /** Look to start with (core/templates). */
   template: z.string().max(40).optional(),
+  /** Language spoken, when the person says; otherwise it is detected. */
+  language: z.string().refine((code) => LANGUAGES.some((l) => l.code === code), "Unknown language").optional(),
 });
 
 /** B-roll, pictures and sound for one project's timeline. They cost no credit: only transcription does. */
@@ -57,7 +60,7 @@ export async function uploadRoutes(app: FastifyInstance) {
     const mediaId = `m${randomUUID().replace(/-/g, "")}`;
 
     const project = await prisma.project.create({
-      data: { workspaceId, createdById: userId, name: body.projectName ?? stripExt(body.fileName), status: "UPLOADING", editorSettings: body.template ? { template: body.template } : {} },
+      data: { workspaceId, createdById: userId, name: body.projectName ?? stripExt(body.fileName), status: "UPLOADING", editorSettings: { ...(body.template && { template: body.template }), ...(body.language && { spokenLanguage: body.language }) } },
     });
     const key = sourceKey(workspaceId, project.id, mediaId, body.fileName);
     const uploadId = await store.createMultipart(key, body.mimeType);
